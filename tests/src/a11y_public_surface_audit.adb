@@ -21,6 +21,7 @@ package body A11y_Public_Surface_Audit is
       To_Unbounded_String ("src/a11y-event_subscriptions.ads"),
       To_Unbounded_String ("src/a11y-events.ads"),
       To_Unbounded_String ("src/a11y-geometry.ads"),
+      To_Unbounded_String ("src/a11y-hosts.ads"),
       To_Unbounded_String ("src/a11y-images.ads"),
       To_Unbounded_String ("src/a11y-localization.ads"),
       To_Unbounded_String ("src/a11y-live_regions.ads"),

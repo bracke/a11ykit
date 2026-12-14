@@ -121,6 +121,7 @@ with A11y_Session_Projection_Tests;
 with A11y_Tree_Tests;
 with A11ykit_Compatibility_Tests;
 with A11ykit_Legacy_Provider_Tests;
+with A11y_Hosts_Tests;
 with A11ykit_Test_Support;
 
 --  Exercises the platform-agnostic core: the flat-to-hierarchy inference and the
@@ -633,6 +634,7 @@ procedure A11ykit_Tests is
 begin
    A11ykit_Compatibility_Tests.Run;
    A11ykit_Legacy_Provider_Tests.Run;
+   A11y_Hosts_Tests.Run;
    A11y_Localization_Tests.Run;
    A11y_Selection_Classification_Tests.Run;
    A11y_Registry_Tests.Run;

@@ -38,6 +38,18 @@ capability metadata.
 coordinate identity, lifecycle, tree ownership, event delivery, and provider
 threading.
 
+## Application Host Package
+
+`A11y.Hosts` is the application-facing bridge to the host's screen-reader
+service in `A11y` vocabulary: a tree of `A11y.Roles` roles, `A11y.Geometry`
+rectangles, names and `A11y.States` state sets (`Nested` infers the parents of
+a self-drawn surface's flat nodes from their rectangles), with `Start`,
+`Stop`, `Publish`, `Attach_Window`, `Service`, `Set_Active`, `Listening` and
+`Next_Request` for the screen reader's activate, focus and select requests.
+It delegates to the per-host provider behind `A11ykit.Provider`; roles the
+providers do not yet carry natively are published as their nearest carried
+role, so toolkits describe what they show once and gain finer roles later.
+
 ## Backend Packages
 
 `A11y.Backends`, `A11y.Backends.Default`, `A11y.Backends.Selection`,

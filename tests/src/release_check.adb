@@ -8013,7 +8013,7 @@ procedure Release_Check is
             Ada.Strings.Left),
          "public surface audit JSON token count is stale");
       Check
-        (A11y_Public_Surface_Audit.Spec_Count = 37,
+        (A11y_Public_Surface_Audit.Spec_Count = 38,
          "public surface audit spec count is stale");
       Check
         (A11y_Public_Surface_Audit.Forbidden_Token_Count = 17,
