@@ -2,6 +2,7 @@ with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Unbounded;
 
 with A11y.Capabilities;
+with A11y.Linux.ATSPi_Node_Text;
 with A11y.Linux.ATSPi_Requests;
 with A11y.Semantic_Snapshots;
 with A11y.States;
@@ -263,7 +264,8 @@ package body A11y.Linux.ATSPi_Method_Router is
                      if Method = "GrabFocus" and then Reply.Boolean_Item then
                         A11y.Linux.ATSPi_Requests.Push
                           ((Kind => A11y.Linux.ATSPi_Requests.Focus,
-                            Node => Named_Node (Request.Session, Path)));
+                            Node => Named_Node (Request.Session, Path),
+                            others => <>));
                      end if;
                      return (Kind => Component_Boolean,
                              Status => Reply.Status,
@@ -305,7 +307,8 @@ package body A11y.Linux.ATSPi_Method_Router is
                      if A11y.Results.Succeeded ((Status => Reply.Status)) then
                         A11y.Linux.ATSPi_Requests.Push
                           ((Kind => A11y.Linux.ATSPi_Requests.Activate,
-                            Node => Named_Node (Request.Session, Path)));
+                            Node => Named_Node (Request.Session, Path),
+                            others => <>));
                      end if;
                      return (Kind => Action_Invocation,
                              Status => Reply.Status,
@@ -382,7 +385,7 @@ package body A11y.Linux.ATSPi_Method_Router is
                          (Reply.Request, A11y.Linux.ATSPi_Selection.Select_Child)
                      then
                         A11y.Linux.ATSPi_Requests.Push
-                          ((Kind => A11y.Linux.ATSPi_Requests.Select_Item, Node => Reply.Node));
+                          ((Kind => A11y.Linux.ATSPi_Requests.Select_Item, Node => Reply.Node, others => <>));
                      end if;
                      return (Kind => Selection_Request,
                              Status => Reply.Status,
@@ -400,6 +403,69 @@ package body A11y.Linux.ATSPi_Method_Router is
 
          when A11y.Linux.ATSPi_Objects.Text
             | A11y.Linux.ATSPi_Objects.Editable_Text =>
+            --  A node that shows text answers from its own content.
+            if Request.Requested_Interface = A11y.Linux.ATSPi_Objects.Text
+              and then Snapshots.Accessible.Use_Node_Metadata
+            then
+               declare
+                  Found : A11y.Results.Result;
+                  Node : constant A11y.Node_Ids.Node_Id :=
+                    A11y.Linux.ATSPi_Objects.Node_From_Object_Path (Path, Request.Session, Found);
+                  Meta : constant A11y.Semantic_Snapshots.Node_Metadata :=
+                    (if A11y.Results.Failed (Found) then (others => <>)
+                     else A11y.Semantic_Snapshots.Metadata (Snapshots.Accessible.Nodes, Node));
+                  One_Argument : constant Boolean :=
+                    Method = "GetCharacterAtOffset" or else Method = "GetSelection"
+                    or else Method = "SetCaretOffset" or else Method = "RemoveSelection";
+                  Asked : A11y.Linux.ATSPi_Node_Text.Move;
+                  Reply : A11y.Linux.ATSPi_Node_Text.Reply;
+               begin
+                  if Meta.Present and then Meta.Has_Content then
+                     Reply := A11y.Linux.ATSPi_Node_Text.Handle
+                       (Method,
+                        A    => (if One_Argument then Request.Index else Integer (Request.Point.X)),
+                        B    => Integer (Request.Point.Y),
+                        C    => Request.Index,
+                        Meta => Meta,
+                        Asked => Asked);
+                     case Asked.Kind is
+                        when A11y.Linux.ATSPi_Node_Text.No_Move =>
+                           null;
+                        when A11y.Linux.ATSPi_Node_Text.Move_Caret =>
+                           A11y.Linux.ATSPi_Requests.Push
+                             ((Kind => A11y.Linux.ATSPi_Requests.Set_Caret, Node => Node,
+                               First => Asked.First, Last => Asked.Last));
+                        when A11y.Linux.ATSPi_Node_Text.Move_Selection =>
+                           A11y.Linux.ATSPi_Requests.Push
+                             ((Kind => A11y.Linux.ATSPi_Requests.Select_Text, Node => Node,
+                               First => Asked.First, Last => Asked.Last));
+                     end case;
+                     case Reply.Kind is
+                        when A11y.Linux.ATSPi_Node_Text.Int_Reply =>
+                           return (Kind => Text_Int32, Status => A11y.Results.Success, Int32 => Reply.First,
+                                   others => <>);
+                        when A11y.Linux.ATSPi_Node_Text.Pair_Reply =>
+                           return (Kind => Text_Pair, Status => A11y.Results.Success, Int32 => Reply.First,
+                                   UInt32 => Reply.Last, others => <>);
+                        when A11y.Linux.ATSPi_Node_Text.Range_Reply =>
+                           return (Kind => Text_Range, Status => A11y.Results.Success, Text => Reply.Text,
+                                   Int32 => Reply.First, UInt32 => Reply.Last, others => <>);
+                        when A11y.Linux.ATSPi_Node_Text.Boolean_Reply =>
+                           return (Kind => Text_Boolean, Status => A11y.Results.Success,
+                                   Boolean_Item => Reply.Flag, others => <>);
+                        when A11y.Linux.ATSPi_Node_Text.String_Reply =>
+                           return (Kind => Text_Wide_Text, Status => A11y.Results.Success, Text => Reply.Text,
+                                   others => <>);
+                        when A11y.Linux.ATSPi_Node_Text.Extents_Reply =>
+                           return (Kind => Text_Extents, Status => A11y.Results.Success, Bounds => Reply.Bounds,
+                                   others => <>);
+                        when A11y.Linux.ATSPi_Node_Text.Unsupported =>
+                           return Error (A11y.Results.Unsupported_Action);
+                     end case;
+                  end if;
+               end;
+            end if;
+
             declare
                Reply : A11y.Linux.ATSPi_Text.Text_Reply;
             begin

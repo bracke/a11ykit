@@ -764,4 +764,13 @@ package A11y.Windows_Backend.UIA_Native_Bridge is
    with Import, Convention => C,
         External_Name => "a11y_uia_raise_automation_event";
 
+   --  Text: UTF-16, NUL-terminated; Assertive 1 interrupts, 0 waits.
+   function Raise_Notification
+     (Handle    : System.Address;
+      Text      : System.Address;
+      Assertive : Native_UInt32)
+      return Native_HResult
+   with Import, Convention => C,
+        External_Name => "a11y_uia_raise_notification";
+
 end A11y.Windows_Backend.UIA_Native_Bridge;

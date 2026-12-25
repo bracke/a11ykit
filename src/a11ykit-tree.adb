@@ -244,6 +244,12 @@ package body A11ykit.Tree is
          Item.Description := Ada.Strings.Unbounded.To_Unbounded_String
            (Valid_UTF8 (Ada.Strings.Unbounded.To_String (Item.Description)));
       end loop;
+      for Item of Result.Details loop
+         Item.Content := Ada.Strings.Unbounded.To_Unbounded_String
+           (Valid_UTF8 (Ada.Strings.Unbounded.To_String (Item.Content)));
+         Item.Value := Ada.Strings.Unbounded.To_Unbounded_String
+           (Valid_UTF8 (Ada.Strings.Unbounded.To_String (Item.Value)));
+      end loop;
       return Result;
    end With_Valid_Text;
 

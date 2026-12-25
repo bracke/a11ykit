@@ -122,6 +122,7 @@ with A11y_Tree_Tests;
 with A11ykit_Compatibility_Tests;
 with A11ykit_Legacy_Provider_Tests;
 with A11y_Hosts_Tests;
+with A11y_Text_Tests;
 with A11ykit_Test_Support;
 
 --  Exercises the platform-agnostic core: the flat-to-hierarchy inference and the
@@ -635,6 +636,7 @@ begin
    A11ykit_Compatibility_Tests.Run;
    A11ykit_Legacy_Provider_Tests.Run;
    A11y_Hosts_Tests.Run;
+   A11y_Text_Tests.Run;
    A11y_Localization_Tests.Run;
    A11y_Selection_Classification_Tests.Run;
    A11y_Registry_Tests.Run;
@@ -23561,7 +23563,8 @@ begin
          Detail1        => 0,
          State_Unset    => False,
          Child_Bus_Name => Null_Unbounded_String,
-         Child_Path     => Null_Unbounded_String);
+         Child_Path     => Null_Unbounded_String,
+         others         => <>);
       Envelope := A11y.Linux.DBus_Messages.Build_Transport_Envelope
         (Outgoing, Result);
       Check
@@ -23583,7 +23586,8 @@ begin
          Detail1        => 0,
          State_Unset    => False,
          Child_Bus_Name => Null_Unbounded_String,
-         Child_Path     => Null_Unbounded_String);
+         Child_Path     => Null_Unbounded_String,
+         others         => <>);
       Envelope := A11y.Linux.DBus_Messages.Build_Transport_Envelope
         (Outgoing, Result);
       Check
@@ -23619,7 +23623,8 @@ begin
          Detail1        => 2,
          State_Unset    => False,
          Child_Bus_Name => To_Unbounded_String (":1.5"),
-         Child_Path     => To_Unbounded_String ("/p/7"));
+         Child_Path     => To_Unbounded_String ("/p/7"),
+         others         => <>);
       Envelope := A11y.Linux.DBus_Messages.Build_Transport_Envelope
         (Outgoing, Result);
       declare
@@ -23650,8 +23655,8 @@ begin
          while A11y.Linux.ATSPi_Requests.Pop (Spare) loop
             null;
          end loop;
-         A11y.Linux.ATSPi_Requests.Push ((A11y.Linux.ATSPi_Requests.Activate, A11y.Node_Ids.From_Natural (7)));
-         A11y.Linux.ATSPi_Requests.Push ((A11y.Linux.ATSPi_Requests.Focus, A11y.Node_Ids.From_Natural (9)));
+         A11y.Linux.ATSPi_Requests.Push ((A11y.Linux.ATSPi_Requests.Activate, A11y.Node_Ids.From_Natural (7), 0, 0));
+         A11y.Linux.ATSPi_Requests.Push ((A11y.Linux.ATSPi_Requests.Focus, A11y.Node_Ids.From_Natural (9), 0, 0));
          First := A11y.Linux.ATSPi_Requests.Pop (Taken)
            and then Taken.Kind = A11y.Linux.ATSPi_Requests.Activate
            and then Taken.Node = A11y.Node_Ids.From_Natural (7);

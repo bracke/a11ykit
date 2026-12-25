@@ -1,3 +1,4 @@
+with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Strings.Fixed;
 
 with A11y.Capabilities;
@@ -449,6 +450,30 @@ package body A11y.Linux.ATSPi_DBus_Boundary is
          else
             return Error (A11y.Results.Unsupported_Property);
          end if;
+      elsif Requested_Interface = A11y.Linux.ATSPi_Objects.Interface_Name (A11y.Linux.ATSPi_Objects.Text)
+        and then Property_Name in "CharacterCount" | "CaretOffset"
+      then
+         --  A node that shows text: its length and its caret, in characters.
+         declare
+            Result : A11y.Results.Result;
+            Node   : constant A11y.Node_Ids.Node_Id :=
+              A11y.Linux.ATSPi_Objects.Node_From_Object_Path
+                (To_String (Call.Object_Path), Call.Session, Result);
+            Meta   : constant A11y.Semantic_Snapshots.Node_Metadata :=
+              A11y.Semantic_Snapshots.Metadata (Snapshots.Accessible.Nodes, Node);
+         begin
+            if A11y.Results.Failed (Result) or else not Meta.Present or else not Meta.Has_Content then
+               return Error (A11y.Results.Unsupported_Capability);
+            end if;
+            return Method
+              ((Kind   => A11y.Linux.ATSPi_Method_Router.DBus_Variant_Int32,
+                Status => A11y.Results.Success,
+                Int32  =>
+                  (if Property_Name = "CharacterCount"
+                   then Ada.Strings.Wide_Wide_Unbounded.Length (Meta.Content)
+                   else Meta.Caret),
+                others => <>));
+         end;
       elsif Requested_Interface = Action_Interface and then Property_Name = "NActions" then
          --  libatspi counts an object's actions from this property, and a
          --  screen reader offers to activate only what has one. The rule is

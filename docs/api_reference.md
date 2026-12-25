@@ -46,9 +46,24 @@ rectangles, names and `A11y.States` state sets (`Nested` infers the parents of
 a self-drawn surface's flat nodes from their rectangles), with `Start`,
 `Stop`, `Publish`, `Attach_Window`, `Service`, `Set_Active`, `Listening` and
 `Next_Request` for the screen reader's activate, focus and select requests.
-It delegates to the per-host provider behind `A11ykit.Provider`; roles the
-providers do not yet carry natively are published as their nearest carried
-role, so toolkits describe what they show once and gain finer roles later.
+It delegates to the per-host provider behind `A11ykit.Provider`. Each node is
+published with its exact role, and with what that role's contract asks of a
+node (a document's Document capability, an image's Image, a progress bar's
+Value, a control's Action).
+
+A node may also carry the text it shows (`Has_Content`, `Content`, UTF-8),
+with a caret and a selected run in characters, a heading `Level` and a
+`Value`. On Linux a screen reader reads that text through AT-SPI's Text
+interface, by character, word, sentence, line or paragraph, with the
+`CharacterCount` and `CaretOffset` properties and the heading level among the
+node's attributes. When it moves the caret or selects text, the request waits
+for `Next_Text_Request`, apart from `Next_Request`'s, so that an application
+that takes only the older requests loses neither kind. `Announce` has the
+screen reader speak a message, polite or assertive: an AT-SPI
+`object:announcement` event on Linux, a UI Automation notification on Windows
+10 1709 and later, and an announcement request on macOS. On Windows and macOS
+the text of a node is not yet served as UI Automation's TextPattern or as
+NSAccessibility's text attributes.
 
 ## Backend Packages
 

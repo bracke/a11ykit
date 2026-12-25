@@ -278,6 +278,14 @@ package A11y.MacOS_Backend.NSAccessibility_Native_Bridge is
    with Import, Convention => C,
         External_Name => "a11y_nsax_post_notification_for_node";
 
+   --  Text: UTF-8, NUL-terminated; Assertive 1 for high priority.
+   function Announce
+     (Text      : System.Address;
+      Assertive : Native_UInt32)
+      return Native_Status
+   with Import, Convention => C,
+        External_Name => "a11y_nsax_announce";
+
    function Post_Notification_For_Object
      (Object       : System.Address;
       Notification : Native_UInt32)

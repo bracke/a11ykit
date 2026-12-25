@@ -1,4 +1,5 @@
 with Ada.Containers.Vectors;
+with Ada.Strings.Wide_Wide_Unbounded;
 
 with A11y.Capabilities;
 with A11y.Node_Ids;
@@ -30,6 +31,16 @@ package A11y.Semantic_Snapshots is
       Capabilities : A11y.Capabilities.Capability_Set :=
         A11y.Capabilities.Empty_Capability_Set;
       Exposure     : A11y.Nodes.Exposure_Policy := A11y.Nodes.Expose_Node;
+      Heading_Level : Natural := 0;
+      --  A heading's level, 1 for the outermost; 0 when it has none.
+      Has_Content  : Boolean := False;
+      Content      : Ada.Strings.Wide_Wide_Unbounded.Unbounded_Wide_Wide_String;
+      --  The text a node shows, for a screen reader to read by character,
+      --  word, sentence or line; with the caret's offset in it (-1: none) and
+      --  a selected run [Selection_First, Selection_Last) (empty: none).
+      Caret        : Integer := -1;
+      Selection_First : Natural := 0;
+      Selection_Last  : Natural := 0;
    end record;
 
    type Node_Metadata_Entry is record
@@ -128,6 +139,37 @@ package A11y.Semantic_Snapshots is
       Capabilities : A11y.Capabilities.Capability_Set;
       Exposure     : A11y.Nodes.Exposure_Policy;
       Result       : out A11y.Results.Result);
+
+   --  Give Node, already set, its text, caret and selection, in code points.
+   --
+   --  @param Snapshot The snapshot.
+   --  @param Node The node.
+   --  @param Content Its text.
+   --  @param Caret The caret's offset, or -1 for none.
+   --  @param Selection_First The first selected offset.
+   --  @param Selection_Last The offset past the selection; empty for none.
+   --  @param Result Invalid_Range for offsets past the text, Node_Unavailable
+   --  for a node not set.
+   procedure Set_Content
+     (Snapshot        : in out Semantic_Snapshot;
+      Node            : A11y.Node_Ids.Node_Id;
+      Content         : Wide_Wide_String;
+      Caret           : Integer;
+      Selection_First : Natural;
+      Selection_Last  : Natural;
+      Result          : out A11y.Results.Result);
+
+   --  Give Node, already set, a heading level (0: none).
+   --
+   --  @param Snapshot The snapshot.
+   --  @param Node The node.
+   --  @param Level The level.
+   --  @param Result Node_Unavailable for a node not set.
+   procedure Set_Heading_Level
+     (Snapshot : in out Semantic_Snapshot;
+      Node     : A11y.Node_Ids.Node_Id;
+      Level    : Natural;
+      Result   : out A11y.Results.Result);
 
    procedure Clear_Node
      (Snapshot : in out Semantic_Snapshot;

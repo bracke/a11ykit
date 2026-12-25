@@ -508,6 +508,25 @@ can be emitted.
 method returns pass relation target references through that bounded `ao`
 validation before tuple payload bytes are emitted.
 
+## Node Text
+
+A node published through `A11y.Hosts` or `A11ykit.Tree` with content answers
+the Text interface from that content, each node from its own: `GetText`
+(an end of -1 reads to the end), `GetCharacterCount`, `GetCaretOffset`,
+`GetCharacterAtOffset`, `GetStringAtOffset` by character, word, sentence,
+line or paragraph, the older `GetTextAtOffset`, `GetTextBeforeOffset` and
+`GetTextAfterOffset`, the selection methods, and extents as the node's
+rectangle. Offsets count characters, not bytes. A word or a sentence runs on
+through the blanks after it, as AT-SPI's own toolkits answer; a sentence ends
+at `.`, `!`, `?`, `…` or `。` and what closes it, or at a line feed.
+`CharacterCount` and `CaretOffset` are served as properties too. Moving the
+caret and changing a selection do not change the published content: they
+reach the application as `Set_Caret` and `Select_Text` requests, and what it
+selects comes back in its next tree. A node's heading level is its
+`heading-level` attribute. Announcements are `object:announcement` events
+with the politeness in detail1 (1 polite, 2 assertive) and the message as
+the string in any_data.
+
 ## Exposure Policy
 
 AT-SPI projections use the central exposure view before returning properties,

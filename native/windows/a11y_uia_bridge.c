@@ -5923,6 +5923,61 @@ void a11y_uia_destroy_callback_provider_host_window(void *handle) {
 #endif
 }
 
+/* A message for a screen reader to speak, by UiaRaiseNotificationEvent
+ * (Windows 10 1709 and later), looked up when first used so that older
+ * systems still load the bridge: there it reports E_NOTIMPL. Text is
+ * UTF-16, NUL-terminated; an assertive one interrupts what is spoken. */
+a11y_uia_hresult a11y_uia_raise_notification(void *handle,
+                                             const uint16_t *text,
+                                             uint32_t assertive) {
+#if defined(_WIN32)
+    typedef HRESULT (WINAPI *notification_fn)(IRawElementProviderSimple *, int, int, BSTR, BSTR);
+    static notification_fn raise = 0;
+    static int looked_up = 0;
+    struct a11y_uia_live_callback_provider_host *host =
+        (struct a11y_uia_live_callback_provider_host *)handle;
+    BSTR display;
+    BSTR activity;
+    HRESULT hr;
+
+    if (host == 0 || host->provider == 0 || text == 0) {
+        return E_INVALIDARG;
+    }
+    if (!looked_up) {
+        HMODULE core = GetModuleHandleW(L"UIAutomationCore.dll");
+        if (core == 0) {
+            core = LoadLibraryW(L"UIAutomationCore.dll");
+        }
+        if (core != 0) {
+            raise = (notification_fn)(void (*)(void))GetProcAddress(core, "UiaRaiseNotificationEvent");
+        }
+        looked_up = 1;
+    }
+    if (raise == 0) {
+        return E_NOTIMPL;
+    }
+    display = SysAllocString((const OLECHAR *)text);
+    activity = SysAllocString(L"a11ykit.announcement");
+    if (display == 0 || activity == 0) {
+        SysFreeString(display);
+        SysFreeString(activity);
+        return E_OUTOFMEMORY;
+    }
+    /* NotificationKind_Other = 4; NotificationProcessing_ImportantMostRecent
+     * = 1 for an assertive message, NotificationProcessing_MostRecent = 4
+     * for a polite one. */
+    hr = raise((IRawElementProviderSimple *)host->provider, 4, assertive ? 1 : 4, display, activity);
+    SysFreeString(display);
+    SysFreeString(activity);
+    return (a11y_uia_hresult)hr;
+#else
+    (void)handle;
+    (void)text;
+    (void)assertive;
+    return (a11y_uia_hresult)-2147467259;
+#endif
+}
+
 a11y_uia_hresult a11y_uia_raise_automation_event(void *handle,
                                                  uint32_t event_id) {
 #if defined(_WIN32)

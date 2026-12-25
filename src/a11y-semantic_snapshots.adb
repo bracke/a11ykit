@@ -126,7 +126,8 @@ package body A11y.Semantic_Snapshots is
             Value  => Null_Unbounded_String),
          States       => States,
          Capabilities => Capabilities,
-         Exposure     => Exposure);
+         Exposure     => Exposure,
+         others       => <>);
 
       if not Snapshot.Nodes.Is_Empty then
          for Index in Snapshot.Nodes.First_Index .. Snapshot.Nodes.Last_Index loop
@@ -148,6 +149,65 @@ package body A11y.Semantic_Snapshots is
       when others =>
          Result := (Status => A11y.Results.Internal_Error);
    end Set_Node;
+
+   procedure Set_Content
+     (Snapshot        : in out Semantic_Snapshot;
+      Node            : A11y.Node_Ids.Node_Id;
+      Content         : Wide_Wide_String;
+      Caret           : Integer;
+      Selection_First : Natural;
+      Selection_Last  : Natural;
+      Result          : out A11y.Results.Result) is
+   begin
+      if Caret > Content'Length
+        or else Caret < -1
+        or else Selection_Last > Content'Length
+        or else Selection_First > Selection_Last
+      then
+         Result := (Status => A11y.Results.Invalid_Range);
+         return;
+      end if;
+
+      for Index in Snapshot.Nodes.First_Index .. Snapshot.Nodes.Last_Index loop
+         if Snapshot.Nodes (Index).Node = Node then
+            declare
+               Item : Node_Metadata_Entry := Snapshot.Nodes (Index);
+            begin
+               Item.Metadata.Has_Content := True;
+               Item.Metadata.Content :=
+                 Ada.Strings.Wide_Wide_Unbounded.To_Unbounded_Wide_Wide_String (Content);
+               Item.Metadata.Caret := Caret;
+               Item.Metadata.Selection_First := Selection_First;
+               Item.Metadata.Selection_Last := Selection_Last;
+               Snapshot.Nodes.Replace_Element (Index, Item);
+            end;
+            Result := A11y.Results.Ok;
+            return;
+         end if;
+      end loop;
+      Result := (Status => A11y.Results.Node_Unavailable);
+   end Set_Content;
+
+   procedure Set_Heading_Level
+     (Snapshot : in out Semantic_Snapshot;
+      Node     : A11y.Node_Ids.Node_Id;
+      Level    : Natural;
+      Result   : out A11y.Results.Result) is
+   begin
+      for Index in Snapshot.Nodes.First_Index .. Snapshot.Nodes.Last_Index loop
+         if Snapshot.Nodes (Index).Node = Node then
+            declare
+               Item : Node_Metadata_Entry := Snapshot.Nodes (Index);
+            begin
+               Item.Metadata.Heading_Level := Level;
+               Snapshot.Nodes.Replace_Element (Index, Item);
+            end;
+            Result := A11y.Results.Ok;
+            return;
+         end if;
+      end loop;
+      Result := (Status => A11y.Results.Node_Unavailable);
+   end Set_Heading_Level;
 
    procedure Set_Node
      (Snapshot     : in out Semantic_Snapshot;

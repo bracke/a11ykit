@@ -96,6 +96,9 @@ package A11y.Linux.DBus_Messages is
             --  child's object path. Both empty when the event names none.
             Child_Bus_Name : Ada.Strings.Unbounded.Unbounded_String;
             Child_Path     : Ada.Strings.Unbounded.Unbounded_String;
+            --  The text an announcement speaks, sent as its "s" any-data.
+            Has_Any_Text : Boolean := False;
+            Any_Text     : Ada.Strings.Unbounded.Unbounded_String;
          when Method_Call =>
             Interface_Name : Ada.Strings.Unbounded.Unbounded_String;
             Member_Name    : Ada.Strings.Unbounded.Unbounded_String;

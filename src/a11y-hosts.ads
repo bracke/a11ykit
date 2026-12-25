@@ -35,6 +35,17 @@ package A11y.Hosts is
       Description : UString;
       States      : A11y.States.State_Set := A11y.States.Empty_State_Set;
       Parent      : Natural := 0;
+      --  The text a node shows (a paragraph, a heading), UTF-8, which a
+      --  screen reader reads by character, word, sentence or line; with the
+      --  caret's offset in it in characters (-1: none) and a selected run
+      --  [Selection_First, Selection_Last) (empty: none).
+      Has_Content : Boolean := False;
+      Content     : UString;
+      Caret       : Integer := -1;
+      Selection_First : Natural := 0;
+      Selection_Last  : Natural := 0;
+      Level       : Natural := 0;  --  A heading's level, 1 outermost; 0 for none.
+      Value       : UString;       --  The value shown, as a setting's.
    end record;
 
    package Node_Vectors is new Ada.Containers.Vectors
@@ -121,6 +132,36 @@ package A11y.Hosts is
    --  @param Item The request.
    --  @return False when none is waiting.
    function Next_Request (Item : out Request) return Boolean;
+
+   --  What the screen reader asked of a node's text (a node with Content):
+   --  move the caret to First, or select the run [First, Last) of it, in
+   --  characters; an empty run clears the selection.
+   type Text_Request_Kind is (Set_Caret_Request, Select_Text_Request);
+
+   type Text_Request is record
+      Kind  : Text_Request_Kind := Set_Caret_Request;
+      Node  : Natural := 0;  --  Its index in the last published tree.
+      First : Natural := 0;
+      Last  : Natural := 0;
+   end record;
+
+   --  The oldest text request not yet taken, kept apart from Next_Request's
+   --  so that an application that takes only those loses none of them.
+   --
+   --  @param Item The request.
+   --  @return False when none is waiting.
+   function Next_Text_Request (Item : out Text_Request) return Boolean;
+
+   --  How urgently an announcement is spoken: after what the screen reader
+   --  is saying (Polite), or interrupting it (Assertive).
+   type Urgency is (Polite, Assertive);
+
+   --  Have the screen reader speak Message, UTF-8: something that changed
+   --  without moving the focus, as a turned page or a finished search.
+   --
+   --  @param Message What to speak.
+   --  @param Level How urgently.
+   procedure Announce (Message : String; Level : Urgency := Polite);
 
    --  How the last Publish went: semantic validation and delivery to the
    --  host provider or the validating fallback.

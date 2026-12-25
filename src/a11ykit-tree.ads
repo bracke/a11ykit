@@ -1,5 +1,7 @@
 with Ada.Containers.Vectors;
 
+with A11y.Roles;
+
 --  The accessibility tree a consumer builds and hands to A11ykit.Provider.
 --
 --  A screen reader needs a *hierarchy* -- window contains toolbar contains
@@ -20,8 +22,30 @@ package A11ykit.Tree is
       Parent      : Natural := 0;
    end record;
 
+   --  What a node carries beyond its Node: kept apart, so a Node aggregate
+   --  stays as it was.
+   type Detail is record
+      --  The role a host reports, where it is finer than Node_Role (a link,
+      --  an image, a paragraph): Node_Role still decides what the node does.
+      Has_Exact_Role : Boolean := False;
+      Exact_Role  : A11y.Roles.Role := A11y.Roles.Custom;
+      --  The text the node shows, UTF-8, read by character, word, sentence
+      --  or line; with the caret's offset in it in characters (-1: none)
+      --  and a selected run [Selection_First, Selection_Last) (empty: none).
+      Has_Content : Boolean := False;
+      Content     : UString;
+      Caret       : Integer := -1;
+      Selection_First : Natural := 0;
+      Selection_Last  : Natural := 0;
+      Level       : Natural := 0;  --  A heading's level; 0 for none.
+      Value       : UString;       --  The value shown, as a setting's.
+   end record;
+
    package Node_Vectors is new Ada.Containers.Vectors
      (Index_Type => Positive, Element_Type => Node);
+
+   package Detail_Vectors is new Ada.Containers.Vectors
+     (Index_Type => Positive, Element_Type => Detail);
 
    package Index_Vectors is new Ada.Containers.Vectors
      (Index_Type => Positive, Element_Type => Positive);
@@ -33,7 +57,17 @@ package A11ykit.Tree is
       --  node under its index. A provider that keeps a node's id while nodes
       --  around it come and go fills it.
       Ids     : Index_Vectors.Vector;
+      --  Each node's Detail, by index; a node past its end has the default.
+      Details : Detail_Vectors.Vector;
    end record;
+
+   --  The Detail of the node at Index.
+   --
+   --  @param Tree The tree.
+   --  @param Index A node's index.
+   --  @return Its Detail, or the default when the tree gives none.
+   function Detail_Of (Tree : Accessibility_Tree; Index : Positive) return Detail is
+     (if Index <= Tree.Details.Last_Index then Tree.Details (Index) else (others => <>));
 
    --  Build a tree from a flat node list by nesting nodes geometrically: each
    --  node's parent is the tightest other node whose rectangle contains it (the

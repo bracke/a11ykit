@@ -1,4 +1,5 @@
 with Ada.Strings.Unbounded;
+with Ada.Strings.UTF_Encoding.Wide_Strings;
 with Ada.Text_IO;
 with System;
 with Ada.Unchecked_Deallocation;
@@ -736,7 +737,8 @@ package body A11ykit.Provider is
                        when A11y.Native_Requests.Focus    => Focus_Request,
                        when A11y.Native_Requests.Select_Item => Select_Request),
                   Node   => Index,
-                  Bounds => Last_Tree.Nodes (Index).Bounds);
+                  Bounds => Last_Tree.Nodes (Index).Bounds,
+                  others => <>);
                return True;
             end if;
          end;
@@ -746,6 +748,28 @@ package body A11ykit.Provider is
       when others =>
          return False;
    end Next_Request;
+
+   --  A message for the screen reader to speak, as a notification from the
+   --  window's provider. Where the system has no notifications, or nothing
+   --  is published yet, it is dropped.
+   procedure Announce (Message : String; Level : Urgency := Polite) is
+      Wide : constant Wide_String :=
+        Ada.Strings.UTF_Encoding.Wide_Strings.Decode (A11ykit.Tree.Valid_UTF8 (Message));
+      Text : aliased constant Wide_String := Wide & Wide_Character'Val (0);
+      Status : Native.Native_HResult;
+   begin
+      if Provider_Host = System.Null_Address or else Wide'Length = 0 then
+         return;
+      end if;
+      Status := Native.Raise_Notification
+        (Provider_Host, Text'Address, (if Level = Assertive then 1 else 0));
+      if Status /= 0 then
+         Trace ("announcement not delivered");
+      end if;
+   exception
+      when others =>
+         null;
+   end Announce;
 
    function Last_Publish_Status return A11y.Results.Status_Code is
      (A11ykit.Provider_Runtime.Last_Publish_Status);

@@ -4,10 +4,12 @@ with Interfaces;
 
 with A11y.Linux.ATSPi_Cache;
 with A11y.Linux.ATSPi_Objects;
+with A11y.Live_Regions;
 with A11y.Semantic_Snapshots;
 with A11y.Tables;
 
 package body A11y.Linux.DBus_Messages is
+   use type A11y.Live_Regions.Live_Setting;
    use Ada.Strings.Unbounded;
    use type A11y.Geometry.Coordinate;
    use type A11y.Linux.DBus_Codec.Value_Kind;
@@ -496,7 +498,9 @@ package body A11y.Linux.DBus_Messages is
      (Detail     : String;
       Detail1    : Integer;
       Bus_Name   : String := "";
-      Child_Path : String := "") return Unbounded_String
+      Child_Path : String := "";
+      Has_Text   : Boolean := False;
+      Any_Text   : String := "") return Unbounded_String
    is
       Bytes : Unbounded_String;
 
@@ -512,7 +516,13 @@ package body A11y.Linux.DBus_Messages is
       Align (Bytes, 4);
       Append_I32_LE (Bytes, Detail1);
       Append_I32_LE (Bytes, 0);
-      if Child_Path'Length > 0 then
+      if Has_Text then
+         --  any_data: a variant holding the text an announcement speaks.
+         Append_Byte (Bytes, 1);
+         Append (Bytes, "s");
+         Append_Byte (Bytes, 0);
+         Append_Text (Any_Text);
+      elsif Child_Path'Length > 0 then
          --  any_data: a variant holding the child as an object reference.
          Append_Byte (Bytes, 4);
          Append (Bytes, "(so)");
@@ -902,10 +912,14 @@ package body A11y.Linux.DBus_Messages is
    function Read_I32_LE (Text : String; Index : Positive) return Integer is
       function To_Signed is new Ada.Unchecked_Conversion
         (Interfaces.Unsigned_32, Interfaces.Integer_32);
-      Value : constant Natural := Read_U32_LE (Text, Index);
+      --  Assembled as an unsigned word: a negative value's high bit does
+      --  not fit a Natural.
+      Value : Interfaces.Unsigned_32 := 0;
    begin
-      return Integer
-        (To_Signed (Interfaces.Unsigned_32 (Value)));
+      for Offset in reverse 0 .. 3 loop
+         Value := Value * 256 + Interfaces.Unsigned_32 (Byte_At (Text, Index + Offset));
+      end loop;
+      return Integer (To_Signed (Value));
    end Read_I32_LE;
 
    function Read_U64_LE
@@ -1399,7 +1413,9 @@ package body A11y.Linux.DBus_Messages is
                         then (if Message.State_Unset then 0 else 1)
                         else Message.Detail1),
                        To_String (Message.Child_Bus_Name),
-                       To_String (Message.Child_Path)),
+                       To_String (Message.Child_Path),
+                       Message.Has_Any_Text,
+                       To_String (Message.Any_Text)),
                   Body_Object_Path_Argument => Null_Unbounded_String,
                   Body_String_Argument      => Null_Unbounded_String,
                   Body_String_Argument_2    => Null_Unbounded_String,
@@ -2732,7 +2748,10 @@ package body A11y.Linux.DBus_Messages is
                         return Empty_Envelope (Header.Kind, Result.Status);
                      end if;
                   end;
-               elsif To_String (Envelope.Body_Signature) = "ii" then
+               elsif To_String (Envelope.Body_Signature) in "ii" | "iu" | "ib" then
+                  --  Text offsets with a granularity, a coordinate type or a
+                  --  flag (GetStringAtOffset, GetCharacterExtents,
+                  --  GetAttributeRun) travel as a pair of 32-bit integers.
                   if Header.Body_Length /= 8 then
                      Fail (A11y.Results.Invalid_Argument);
                      return Empty_Envelope (Header.Kind, Result.Status);
@@ -2752,6 +2771,38 @@ package body A11y.Linux.DBus_Messages is
                            (Read_I32_LE (Text, Body_Index)),
                         Y => A11y.Geometry.Coordinate
                            (Read_I32_LE (Text, Body_Index + 4)));
+                     Envelope.Body_Signature := To_Unbounded_String ("ii");
+                  end;
+               elsif To_String (Envelope.Body_Signature) in "iii" | "iiu" then
+                  --  Three integers (SetSelection, GetRangeExtents,
+                  --  GetOffsetAtPoint): a point, then the third as an index.
+                  if Header.Body_Length /= 12 then
+                     Fail (A11y.Results.Invalid_Argument);
+                     return Empty_Envelope (Header.Kind, Result.Status);
+                  end if;
+
+                  declare
+                     Body_Index : constant Positive :=
+                       Header.Header_Length + 1;
+                     Third : Integer;
+                  begin
+                     Ensure_Available (Text, Body_Index, 12, Result);
+                     if A11y.Results.Failed (Result) then
+                        return Empty_Envelope (Header.Kind, Result.Status);
+                     end if;
+
+                     Envelope.Body_Point_Argument :=
+                       (X => A11y.Geometry.Coordinate
+                           (Read_I32_LE (Text, Body_Index)),
+                        Y => A11y.Geometry.Coordinate
+                           (Read_I32_LE (Text, Body_Index + 4)));
+                     Third := Read_I32_LE (Text, Body_Index + 8);
+                     if Third < 0 then
+                        Fail (A11y.Results.Invalid_Argument);
+                        return Empty_Envelope (Header.Kind, Result.Status);
+                     end if;
+                     Envelope.Body_UInt32_Argument := Third;
+                     Envelope.Body_Signature := To_Unbounded_String ("iiu");
                   end;
                elsif To_String (Envelope.Body_Signature) = "d" then
                   if Header.Body_Length /= 8 or else Long_Float'Size /= 64 then
@@ -4065,6 +4116,7 @@ package body A11y.Linux.DBus_Messages is
         and then To_String (Envelope.Body_Signature) /= "uu"
         and then To_String (Envelope.Body_Signature) /= "uus"
         and then To_String (Envelope.Body_Signature) /= "ii"
+        and then To_String (Envelope.Body_Signature) /= "iiu"
         and then To_String (Envelope.Body_Signature) /= "d"
       then
          Result := (Status => A11y.Results.Unsupported_Capability);
@@ -4121,15 +4173,14 @@ package body A11y.Linux.DBus_Messages is
               A11y.Linux.ATSPi_Objects.Interface_Name
                 (A11y.Linux.ATSPi_Objects.Editable_Text)
          then
-            if Integer (Envelope.Body_Point_Argument.X) < 0
-              or else Integer (Envelope.Body_Point_Argument.Y) < 0
-            then
-               Result := (Status => A11y.Results.Invalid_Argument);
-               return Empty_Incoming_Call (Envelope.Kind);
-            end if;
-            Call.Index := Natural (Envelope.Body_Point_Argument.X);
-            Call.Count := Natural (Envelope.Body_Point_Argument.Y);
+            --  An offset of -1 means "to the end" (GetText): the signed
+            --  pair stays in Point, the indices take what is not negative.
+            Call.Index := Natural (A11y.Geometry.Coordinate'Max (Envelope.Body_Point_Argument.X, 0));
+            Call.Count := Natural (A11y.Geometry.Coordinate'Max (Envelope.Body_Point_Argument.Y, 0));
          end if;
+      elsif To_String (Envelope.Body_Signature) = "iiu" then
+         Call.Point := Envelope.Body_Point_Argument;
+         Call.Index := Envelope.Body_UInt32_Argument;
       elsif To_String (Envelope.Body_Signature) = "d" then
          Call.Requested_Value :=
            A11y.Values.Floating (Envelope.Body_Float_Argument);
@@ -4229,6 +4280,16 @@ package body A11y.Linux.DBus_Messages is
           "b",
         when A11y.Linux.ATSPi_Method_Router.Image_Size =>
           "(ii)",
+        when A11y.Linux.ATSPi_Method_Router.Text_Range =>
+          "sii",
+        when A11y.Linux.ATSPi_Method_Router.Text_Int32 =>
+          "i",
+        when A11y.Linux.ATSPi_Method_Router.Text_Pair =>
+          "ii",
+        when A11y.Linux.ATSPi_Method_Router.Text_Boolean =>
+          "b",
+        when A11y.Linux.ATSPi_Method_Router.Text_Extents =>
+          "iiii",
         when A11y.Linux.ATSPi_Method_Router.Routed_Error =>
           "");
 
@@ -4606,6 +4667,40 @@ package body A11y.Linux.DBus_Messages is
             Align (Bytes, 8);
             Append_I32_LE (Bytes, Integer (Message.Payload_Size.Width));
             Append_I32_LE (Bytes, Integer (Message.Payload_Size.Height));
+
+         when A11y.Linux.ATSPi_Method_Router.Text_Range =>
+            Append_DBus_String (Bytes, Message.Payload_Text);
+            Align (Bytes, 4);
+            Append_I32_LE (Bytes, Message.Payload_Int32);
+            Append_I32_LE (Bytes, Message.Payload_UInt32);
+
+         when A11y.Linux.ATSPi_Method_Router.Text_Int32 =>
+            Align (Bytes, 4);
+            Append_I32_LE (Bytes, Message.Payload_Int32);
+
+         when A11y.Linux.ATSPi_Method_Router.Text_Pair =>
+            Align (Bytes, 4);
+            Append_I32_LE (Bytes, Message.Payload_Int32);
+            Append_I32_LE (Bytes, Message.Payload_UInt32);
+
+         when A11y.Linux.ATSPi_Method_Router.Text_Boolean =>
+            Append_Boolean (Bytes, Message.Payload_Boolean);
+
+         when A11y.Linux.ATSPi_Method_Router.Text_Extents =>
+            if not Fits_I32 (Long_Integer (Message.Payload_Bounds.Origin.X))
+              or else not Fits_I32
+                (Long_Integer (Message.Payload_Bounds.Origin.Y))
+            then
+               Result := (Status => A11y.Results.Resource_Limit);
+               return Null_Unbounded_String;
+            end if;
+            Align (Bytes, 4);
+            Append_I32_LE (Bytes, Integer (Message.Payload_Bounds.Origin.X));
+            Append_I32_LE (Bytes, Integer (Message.Payload_Bounds.Origin.Y));
+            Append_I32_LE
+              (Bytes, Integer (Message.Payload_Bounds.Extent.Width));
+            Append_I32_LE
+              (Bytes, Integer (Message.Payload_Bounds.Extent.Height));
 
          when A11y.Linux.ATSPi_Method_Router.Value_Float =>
             if Long_Float'Size /= 64 then
@@ -5747,10 +5842,17 @@ package body A11y.Linux.DBus_Messages is
          Status       => A11y.Results.Success,
          Object_Path  => Signal.Object_Path,
          Event_Name   => Signal.Event_Name,
-         Detail1      => 0,
+         --  An announcement's politeness: 1 polite, 2 assertive.
+         Detail1      =>
+           (if Signal.Has_Live_Region_Payload and then Signal.Live_Region_Payload.Has_Announcement
+            then (if Signal.Live_Region_Payload.Metadata.Setting = A11y.Live_Regions.Assertive then 2 else 1)
+            else 0),
          State_Unset  => Length (Signal.State_Detail) > 0 and then not Signal.State_Value,
          Child_Bus_Name => Null_Unbounded_String,
-         Child_Path   => Null_Unbounded_String);
+         Child_Path   => Null_Unbounded_String,
+         Has_Any_Text =>
+           Signal.Has_Live_Region_Payload and then Signal.Live_Region_Payload.Has_Announcement,
+         Any_Text     => Signal.Live_Region_Payload.Announcement.Text);
    exception
       when others =>
          Result := (Status => A11y.Results.Internal_Error);

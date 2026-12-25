@@ -233,7 +233,8 @@ package body A11y.MacOS_Backend.NSAccessibility_Properties is
             Landmark     => Snapshot.Landmark,
             States       => Snapshot.States,
             Capabilities => Snapshot.Capabilities,
-            Exposure     => A11y.Nodes.Expose_Node));
+            Exposure     => A11y.Nodes.Expose_Node,
+            others       => <>));
 
    function Query_Attribute
      (Snapshot  : Property_Snapshot;

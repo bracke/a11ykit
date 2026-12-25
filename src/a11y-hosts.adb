@@ -68,6 +68,17 @@ package body A11y.Hosts is
        Node_State  => Carried_State (Item.States),
        Parent      => Parent));
 
+   function Carried_Detail (Item : Node) return A11ykit.Tree.Detail is
+     ((Has_Exact_Role => True,
+       Exact_Role  => Item.Role,
+       Has_Content => Item.Has_Content,
+       Content     => Item.Content,
+       Caret       => Item.Caret,
+       Selection_First => Item.Selection_First,
+       Selection_Last  => Item.Selection_Last,
+       Level       => Item.Level,
+       Value       => Item.Value));
+
    function Nested (Flat : Node_Vectors.Vector) return Tree is
       Carried : A11ykit.Tree.Node_Vectors.Vector;
       Built   : A11ykit.Tree.Accessibility_Tree;
@@ -98,6 +109,7 @@ package body A11y.Hosts is
    begin
       for Each of Item.Nodes loop
          Carried.Nodes.Append (Carried_Node (Each, Each.Parent));
+         Carried.Details.Append (Carried_Detail (Each));
       end loop;
       Carried.Focused := Item.Focused;
       A11ykit.Provider.Publish (Carried);
@@ -112,23 +124,80 @@ package body A11y.Hosts is
 
    procedure Set_Active (Active : Boolean) renames A11ykit.Provider.Set_Active;
 
-   function Next_Request (Item : out Request) return Boolean is
+   --  The provider's requests, sorted as they are taken: each kind waits in
+   --  its own queue for the function that answers it. Bounded, as a screen
+   --  reader that floods them loses the oldest.
+   Queue_Limit : constant := 256;
+   package Request_Queues is new Ada.Containers.Vectors (Positive, Request);
+   package Text_Queues is new Ada.Containers.Vectors (Positive, Text_Request);
+   Plain_Waiting : Request_Queues.Vector;
+   Text_Waiting  : Text_Queues.Vector;
+
+   procedure Take_From_Provider is
       Carried : A11ykit.Provider.Request;
    begin
-      if A11ykit.Provider.Next_Request (Carried) then
-         Item :=
-           (Kind   =>
-              (case Carried.Kind is
-                  when A11ykit.Provider.Activate_Request => Activate_Request,
-                  when A11ykit.Provider.Focus_Request    => Focus_Request,
-                  when A11ykit.Provider.Select_Request   => Select_Request),
-            Node   => Carried.Node,
-            Bounds => Semantic_Bounds (Carried.Bounds));
+      while A11ykit.Provider.Next_Request (Carried) loop
+         case Carried.Kind is
+            when A11ykit.Provider.Activate_Request | A11ykit.Provider.Focus_Request
+               | A11ykit.Provider.Select_Request =>
+               if Natural (Plain_Waiting.Length) = Queue_Limit then
+                  Plain_Waiting.Delete_First;
+               end if;
+               Plain_Waiting.Append
+                 (Request'
+                    (Kind   =>
+                       (case Carried.Kind is
+                           when A11ykit.Provider.Focus_Request  => Focus_Request,
+                           when A11ykit.Provider.Select_Request => Select_Request,
+                           when others                          => Activate_Request),
+                     Node   => Carried.Node,
+                     Bounds => Semantic_Bounds (Carried.Bounds)));
+            when A11ykit.Provider.Set_Caret_Request | A11ykit.Provider.Select_Text_Request =>
+               if Natural (Text_Waiting.Length) = Queue_Limit then
+                  Text_Waiting.Delete_First;
+               end if;
+               Text_Waiting.Append
+                 (Text_Request'
+                    (Kind  => (if A11ykit.Provider."=" (Carried.Kind, A11ykit.Provider.Set_Caret_Request)
+                               then Set_Caret_Request else Select_Text_Request),
+                     Node  => Carried.Node,
+                     First => Carried.First,
+                     Last  => Carried.Last));
+         end case;
+      end loop;
+   end Take_From_Provider;
+
+   function Next_Request (Item : out Request) return Boolean is
+   begin
+      Take_From_Provider;
+      if not Plain_Waiting.Is_Empty then
+         Item := Plain_Waiting.First_Element;
+         Plain_Waiting.Delete_First;
          return True;
       end if;
       Item := (others => <>);
       return False;
    end Next_Request;
+
+   function Next_Text_Request (Item : out Text_Request) return Boolean is
+   begin
+      Take_From_Provider;
+      if not Text_Waiting.Is_Empty then
+         Item := Text_Waiting.First_Element;
+         Text_Waiting.Delete_First;
+         return True;
+      end if;
+      Item := (others => <>);
+      return False;
+   end Next_Text_Request;
+
+   procedure Announce (Message : String; Level : Urgency := Polite) is
+   begin
+      A11ykit.Provider.Announce
+        (Message, (case Level is
+                      when Polite    => A11ykit.Provider.Polite,
+                      when Assertive => A11ykit.Provider.Assertive));
+   end Announce;
 
    function Last_Publish_Status return A11y.Results.Status_Code renames A11ykit.Provider.Last_Publish_Status;
 

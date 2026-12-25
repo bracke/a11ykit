@@ -44,6 +44,9 @@ package body A11ykit.Provider is
    --  This host's window system tells its screen reader about activation.
    procedure Set_Active (Active : Boolean) is null;
 
+   --  No screen reader to speak to.
+   procedure Announce (Message : String; Level : Urgency := Polite) is null;
+
    --  Requests from this host's screen reader are not routed back yet.
    function Next_Request (Item : out Request) return Boolean is
    begin

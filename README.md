@@ -43,8 +43,10 @@ The forward-compatible public API is the `A11y` package hierarchy. The original
   role/kind metadata for backend projection.
 * `A11y.Hosts` — Application-facing bridge to the host screen-reader service:
   publish a tree of A11y roles, rectangles, names and states (`Nested` infers
-  a self-drawn surface's parents from geometry), service the host, track the
-  active window and take the screen reader's activate/focus/select requests.
+  a self-drawn surface's parents from geometry), with each node's text, caret,
+  selection, heading level and value; service the host, track the active
+  window, take the screen reader's activate/focus/select and caret/selection
+  requests, and announce messages.
 * `A11y.Nodes` — Small core accessible-node interface plus stable
   lifecycle/exposure metadata and role/state/capability contract validation.
 * `A11y.Registry` — Protected registry with monotonic identity allocation,

@@ -14,6 +14,7 @@ with A11ykit.Provider_Runtime;
 
 with A11y;
 with A11y.Events;
+with A11y.Live_Regions;
 with A11y.States;
 with A11y.Linux.ATSPi_Backend_Sessions;
 with A11y.Linux.ATSPi_Startup;
@@ -417,6 +418,12 @@ package body A11ykit.Provider is
           Description => Null_Unbounded_String,
           Node_State  => (others => <>),
           Parent      => 0));
+      --  The application node has no details; the others keep theirs.
+      Result.Details.Clear;
+      Result.Details.Append (A11ykit.Tree.Detail'(others => <>));
+      for Index in Tree.Nodes.First_Index .. Tree.Nodes.Last_Index loop
+         Result.Details.Append (A11ykit.Tree.Detail_Of (Tree, Index));
+      end loop;
       for Item of Tree.Nodes loop
          Result.Nodes.Append ((Item with delta Parent => Item.Parent + 1));
       end loop;
@@ -740,6 +747,46 @@ package body A11ykit.Provider is
          null;
    end Set_Active;
 
+   procedure Announce (Message : String; Level : Urgency := Polite) is
+      Result : A11y.Results.Result;
+      Text   : constant String := A11ykit.Tree.Valid_UTF8 (Message);
+   begin
+      if Latest = null
+        or else Text'Length = 0
+        or else not A11y.Linux.ATSPi_Backend_Sessions.Registered (Session)
+      then
+         return;
+      end if;
+      Trace ("announce " & Text);
+      Last_Delivered := Last_Delivered + 1;
+      A11y.Linux.ATSPi_Backend_Sessions.Queue_Announcement_Signal
+        (Session,
+         (Sequence  => Last_Delivered,
+          Timestamp => Ada.Calendar.Clock,
+          --  From the active window, as Set_Active reports it.
+          Source    =>
+            A11y.Node_Ids.From_Natural
+              (Published_Id ((if Active_Window (Last_Tree) = 0 then 2 else Active_Window (Last_Tree) + 1))),
+          Kind      => A11y.Events.Announcement_Requested,
+          Revision  => A11y.Initial_Revision),
+         (Metadata         =>
+            (Setting  => (case Level is
+                             when Polite    => A11y.Live_Regions.Polite,
+                             when Assertive => A11y.Live_Regions.Assertive),
+             Atomic   => True,
+             Relevant => [A11y.Live_Regions.Text => True, others => False]),
+          Announcement     => (Text => Ada.Strings.Unbounded.To_Unbounded_String (Text)),
+          Has_Announcement => True),
+         Result);
+      if A11y.Results.Failed (Result) then
+         Trace ("announcement not delivered (" & Result.Status'Image & ")");
+      end if;
+      Serve (4);
+   exception
+      when others =>
+         null;
+   end Announce;
+
    function Next_Request (Item : out Request) return Boolean is
       Raw : A11y.Linux.ATSPi_Requests.Request;
    begin
@@ -755,9 +802,13 @@ package body A11ykit.Provider is
                     (case Raw.Kind is
                        when A11y.Linux.ATSPi_Requests.Activate => Activate_Request,
                        when A11y.Linux.ATSPi_Requests.Focus    => Focus_Request,
-                       when A11y.Linux.ATSPi_Requests.Select_Item => Select_Request),
+                       when A11y.Linux.ATSPi_Requests.Select_Item => Select_Request,
+                       when A11y.Linux.ATSPi_Requests.Set_Caret => Set_Caret_Request,
+                       when A11y.Linux.ATSPi_Requests.Select_Text => Select_Text_Request),
                   Node   => Index,
-                  Bounds => Last_Tree.Nodes (Index).Bounds);
+                  Bounds => Last_Tree.Nodes (Index).Bounds,
+                  First  => Raw.First,
+                  Last   => Raw.Last);
                Trace ("screen reader asks to " & Item.Kind'Image & " node" & Index'Image);
                return True;
             end if;

@@ -101,6 +101,15 @@ package A11y.Linux.ATSPi_Method_Router is
       Text_UInt32,
       Text_Wide_Text,
       Text_Edit_Request,
+      Text_Range,
+      --  A text run and its bounds (sii): Text, then Int32 as the first
+      --  offset and UInt32 as the offset past the run.
+      Text_Int32,
+      Text_Pair,
+      --  Two offsets (ii): Int32 and UInt32.
+      Text_Boolean,
+      Text_Extents,
+      --  Four integers (iiii), not a structure: Bounds.
       Table_UInt32,
       Table_Node,
       Image_String,

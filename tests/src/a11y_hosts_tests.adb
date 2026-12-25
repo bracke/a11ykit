@@ -31,7 +31,8 @@ package body A11y_Hosts_Tests is
        Name        => To_Unbounded_String (Name),
        Description => Null_Unbounded_String,
        States      => A11y.States.With_State (States, A11y.States.Enabled),
-       Parent      => 0));
+       Parent      => 0,
+       others      => <>));
 
    --  A window holding a menu bar with a menu item, a check box and a
    --  focused search field; the check box comes before the bar it sits in.

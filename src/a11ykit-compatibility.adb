@@ -1,3 +1,4 @@
+with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Ada.Strings.Unbounded;
 
 with A11y.Nodes;
@@ -215,6 +216,44 @@ package body A11ykit.Compatibility is
       return A11y.Results.Ok;
    end Validate_Tree;
 
+   --  Capabilities with Text added for a node that shows text, and what an
+   --  exact role needs of its node: a document its Document, a range its
+   --  Value, a table its Table, an image its Image, a window its Surface, a
+   --  field its Text, a control its Action.
+   function With_Text
+     (Capabilities : A11y.Capabilities.Capability_Set;
+      Shows_Text   : Boolean;
+      Exact        : Boolean := False;
+      Role         : A11y.Roles.Role := A11y.Roles.Custom)
+      return A11y.Capabilities.Capability_Set
+   is
+      Result : A11y.Capabilities.Capability_Set := Capabilities;
+   begin
+      Result (A11y.Capabilities.Text) := Result (A11y.Capabilities.Text) or else Shows_Text;
+      if Exact then
+         case Role is
+            when A11y.Roles.Document =>
+               Result (A11y.Capabilities.Document) := True;
+            when A11y.Roles.Slider | A11y.Roles.Spin_Button | A11y.Roles.Progress_Bar | A11y.Roles.Scroll_Bar =>
+               Result (A11y.Capabilities.Value) := True;
+            when A11y.Roles.Table =>
+               Result (A11y.Capabilities.Table) := True;
+            when A11y.Roles.Image =>
+               Result (A11y.Capabilities.Image) := True;
+            when A11y.Roles.Window | A11y.Roles.Dialog | A11y.Roles.Alert | A11y.Roles.Tooltip =>
+               Result (A11y.Capabilities.Surface) := True;
+            when A11y.Roles.Text_Field | A11y.Roles.Search_Field | A11y.Roles.Password_Field =>
+               Result (A11y.Capabilities.Text) := True;
+            when A11y.Roles.Button | A11y.Roles.Toggle_Button | A11y.Roles.Check_Box | A11y.Roles.Radio_Button
+               | A11y.Roles.Combo_Box | A11y.Roles.Menu_Item | A11y.Roles.Tab | A11y.Roles.Link =>
+               Result (A11y.Capabilities.Action) := True;
+            when others =>
+               null;
+         end case;
+      end if;
+      return Result;
+   end With_Text;
+
    function To_Semantic_Snapshot
      (Tree   : A11ykit.Tree.Accessibility_Tree;
       Result : out A11y.Results.Result)
@@ -231,13 +270,15 @@ package body A11ykit.Compatibility is
       for Index in Tree.Nodes.First_Index .. Tree.Nodes.Last_Index loop
          declare
             Item : constant A11ykit.Tree.Node := Tree.Nodes (Index);
+            More : constant A11ykit.Tree.Detail := A11ykit.Tree.Detail_Of (Tree, Index);
             Node : constant A11y.Node_Ids.Node_Id :=
               Node_Id_For_Index (Tree, Index);
          begin
             A11y.Semantic_Snapshots.Set_Node
               (Snapshot     => Snapshot,
                Node         => Node,
-               Role         => To_Semantic_Role (Item.Node_Role),
+               Role         =>
+                 (if More.Has_Exact_Role then More.Exact_Role else To_Semantic_Role (Item.Node_Role)),
               Name         => To_String (Item.Name),
               Description  => To_String (Item.Description),
               Help_Text    =>
@@ -247,8 +288,9 @@ package body A11ykit.Compatibility is
                 (Status => A11y.Properties.Unsupported,
                  Value  => Null_Unbounded_String),
               Value_Text   =>
-                (Status => A11y.Properties.Unsupported,
-                 Value  => Null_Unbounded_String),
+                (if Length (More.Value) = 0
+                 then (Status => A11y.Properties.Unsupported, Value => Null_Unbounded_String)
+                 else (Status => A11y.Properties.Present, Value => More.Value)),
               Protected_Value_Text => False,
               Bounds       =>
                 A11y.Properties.Present (To_Semantic_Bounds (Item.Bounds)),
@@ -272,12 +314,38 @@ package body A11ykit.Compatibility is
                  Value  => Null_Unbounded_String),
               States       =>
                 To_Semantic_States (Item.Node_State, Item.Node_Role),
-              Capabilities => To_Semantic_Capabilities (Item.Node_Role),
+              Capabilities => With_Text
+                (To_Semantic_Capabilities (Item.Node_Role), More.Has_Content, More.Has_Exact_Role, More.Exact_Role),
                Exposure     => A11y.Nodes.Expose_Node,
                Result       => Check_Result);
             if A11y.Results.Failed (Check_Result) then
                Result := Check_Result;
                return Snapshot;
+            end if;
+
+            if More.Has_Content then
+               declare
+                  Text : constant Wide_Wide_String :=
+                    Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Decode (To_String (More.Content));
+               begin
+                  A11y.Semantic_Snapshots.Set_Content
+                    (Snapshot, Node, Text,
+                     Caret           => Integer'Min (More.Caret, Text'Length),
+                     Selection_First => Natural'Min (More.Selection_First, Text'Length),
+                     Selection_Last  => Natural'Min (More.Selection_Last, Text'Length),
+                     Result          => Check_Result);
+               end;
+               if A11y.Results.Failed (Check_Result) then
+                  Result := Check_Result;
+                  return Snapshot;
+               end if;
+            end if;
+            if More.Level /= 0 then
+               A11y.Semantic_Snapshots.Set_Heading_Level (Snapshot, Node, More.Level, Check_Result);
+               if A11y.Results.Failed (Check_Result) then
+                  Result := Check_Result;
+                  return Snapshot;
+               end if;
             end if;
          end;
       end loop;

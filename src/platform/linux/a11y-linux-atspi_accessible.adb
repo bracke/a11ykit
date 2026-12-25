@@ -727,8 +727,12 @@ package body A11y.Linux.ATSPi_Accessible is
             if A11y.Results.Failed (Result) then
                return Error (Result.Status);
             end if;
+            --  A node of a tree carries its own heading level.
             Append_Integer_Attribute
-              (Heading_Level_Key, Snapshot.Heading_Level);
+              (Heading_Level_Key,
+               (if Has_Node_View and then Node_View.Heading_Level > 0
+                then (Status => A11y.Properties.Present, Value => Node_View.Heading_Level)
+                else Snapshot.Heading_Level));
             if A11y.Results.Failed (Result) then
                return Error (Result.Status);
             end if;

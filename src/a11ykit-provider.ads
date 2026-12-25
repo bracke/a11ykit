@@ -85,17 +85,32 @@ package A11ykit.Provider is
    --  single click would, without opening it). Node is the node's index in
    --  that tree and Bounds its rectangle, so the application can act on it as
    --  on a click there.
-   type Request_Kind is (Activate_Request, Focus_Request, Select_Request);
+   --  A screen reader may also move a text node's caret to First, or select
+   --  the run [First, Last) of its text (an empty run clears the selection),
+   --  in characters of the node's Content.
+   type Request_Kind is
+     (Activate_Request, Focus_Request, Select_Request, Set_Caret_Request, Select_Text_Request);
 
    type Request is record
       Kind   : Request_Kind := Activate_Request;
       Node   : Natural := 0;
       Bounds : A11ykit.Rectangle;
+      First  : Natural := 0;
+      Last   : Natural := 0;
    end record;
 
    --  The oldest request not yet taken; an application calls this from its
    --  event loop until it answers False.
    function Next_Request (Item : out Request) return Boolean;
+
+   --  How urgently an announcement is spoken: after what the screen reader
+   --  is saying (Polite), or interrupting it (Assertive).
+   type Urgency is (Polite, Assertive);
+
+   --  Have the screen reader speak Message (UTF-8), as for something that
+   --  changed without moving the focus: a page turned, a search finished.
+   --  A no-op where no screen reader listens.
+   procedure Announce (Message : String; Level : Urgency := Polite);
 
    --  Result of the most recent compatibility publication attempt. This is
    --  semantic/backend validation state, not proof that a native host provider

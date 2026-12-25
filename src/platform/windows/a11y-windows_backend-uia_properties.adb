@@ -208,7 +208,8 @@ package body A11y.Windows_Backend.UIA_Properties is
             Landmark     => Snapshot.Landmark,
             States       => Snapshot.States,
             Capabilities => Snapshot.Capabilities,
-            Exposure     => A11y.Nodes.Expose_Node));
+            Exposure     => A11y.Nodes.Expose_Node,
+            others       => <>));
 
    function Neutral_Property (Property : Core_Property)
       return A11y.Properties.Property_Id is
