@@ -18,6 +18,7 @@ with A11y.Results;
 with A11y.Roles;
 with A11y.Semantic_Snapshots;
 with A11y.States;
+with A11y.UTF16_Text;
 
 with A11ykit;
 with A11ykit.Compatibility;
@@ -531,8 +532,35 @@ package body A11y_Text_Tests is
       A11y.Hosts.Stop;
    end Test_Hosts;
 
+   --  Windows and macOS count a node's text in UTF-16 code units.
+   procedure Test_UTF16 is
+      use Ada.Strings.Wide_Wide_Unbounded;
+      Text : constant Unbounded_Wide_Wide_String :=
+        To_Unbounded_Wide_Wide_String
+          ("a" & Wide_Wide_Character'Val (16#E9#) & Wide_Wide_Character'Val (16#1F600#) & "b");
+      Plain : constant Unbounded_Wide_Wide_String := To_Unbounded_Wide_Wide_String ("abc");
+   begin
+      Check (A11y.UTF16_Text.To_UTF16 (Text, 0) = 0 and then A11y.UTF16_Text.To_UTF16 (Text, 2) = 2,
+             "a character below U+10000 is one code unit");
+      Check (A11y.UTF16_Text.To_UTF16 (Text, 3) = 4, "a character past U+FFFF is two code units");
+      Check (A11y.UTF16_Text.To_UTF16 (Text, 9) = 5, "past the end is the length in code units");
+      Check (A11y.UTF16_Text.From_UTF16 (Text, 2) = 2 and then A11y.UTF16_Text.From_UTF16 (Text, 3) = 2,
+             "either half of a surrogate pair is the character it makes");
+      Check (A11y.UTF16_Text.From_UTF16 (Text, 4) = 3, "after the pair comes the next character");
+      Check (A11y.UTF16_Text.From_UTF16 (Text, 5) = 4 and then A11y.UTF16_Text.From_UTF16 (Text, 50) = 4,
+             "at or past the end is the length in characters");
+      Check (A11y.UTF16_Text.From_UTF16 (Plain, 1) = 1 and then A11y.UTF16_Text.To_UTF16 (Plain, 1) = 1,
+             "plain text counts the same either way");
+      Check (A11y.UTF16_Text.UTF8_Prefix (Text, 100)'Length = 8, "the whole text fits");
+      Check (A11y.UTF16_Text.UTF8_Prefix (Text, 7)'Length = 7 and then A11y.UTF16_Text.UTF8_Prefix (Text, 6)'Length = 3,
+             "a character that would not fit is left out whole");
+      Check (A11y.UTF16_Text.UTF8_Prefix (Text, 2) = "a", "cut before a two-byte character");
+      Check (A11y.UTF16_Text.UTF8_Prefix (Text, 0) = "", "nothing fits in nothing");
+   end Test_UTF16;
+
    procedure Run is
    begin
+      Test_UTF16;
       Test_Runs;
       Test_Methods;
       Test_Snapshot;

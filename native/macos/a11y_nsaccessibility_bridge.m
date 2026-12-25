@@ -16,6 +16,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define A11Y_NSAX_MAX_UTF8_BYTES 65536u
@@ -63,7 +64,12 @@ enum {
     A11Y_NSAX_SELECTOR_CHILD_AT_INDEX = 9u,
     A11Y_NSAX_SELECTOR_HIT_TEST = 10u,
     A11Y_NSAX_SELECTOR_FOCUSED_UI_ELEMENT = 11u,
-    A11Y_NSAX_SELECTOR_POST_NOTIFICATION = 12u
+    A11Y_NSAX_SELECTOR_POST_NOTIFICATION = 12u,
+    /* A node's text, and a selection a screen reader sets in it: first
+       where it starts, then where it ends, in UTF-16 code units. */
+    A11Y_NSAX_SELECTOR_TEXT_STATE = 13u,
+    A11Y_NSAX_SELECTOR_SELECT_TEXT_FIRST = 14u,
+    A11Y_NSAX_SELECTOR_SELECT_TEXT_LAST = 15u
 };
 
 enum {
@@ -74,7 +80,10 @@ enum {
     A11Y_NSAX_VALUE_BOOLEAN = 4u,
     A11Y_NSAX_VALUE_INTEGER = 5u,
     A11Y_NSAX_VALUE_ROLE = 6u,
-    A11Y_NSAX_VALUE_RECTANGLE = 7u
+    A11Y_NSAX_VALUE_RECTANGLE = 7u,
+    /* UTF-8 text, with items: the caret plus one (0: none), and the
+       selected run's start and end, in UTF-16 code units. */
+    A11Y_NSAX_VALUE_TEXT = 8u
 };
 
 enum {
@@ -594,6 +603,7 @@ static int32_t a11y_nsax_decode_i32(unsigned int value) {
                                   pointY:(long long)pointY;
 - (unsigned long long)a11ySession;
 - (unsigned long long)a11yNode;
+- (BOOL)a11yText:(NSString **)text caret:(NSInteger *)caret selection:(NSRange *)selection;
 @end
 
 @interface A11yNSAXHostView : NSView {
@@ -625,6 +635,32 @@ static NSString *a11y_nsax_element_key(unsigned long long session,
 - (int)a11yAttachNode:(unsigned long long)node toWindow:(NSWindow *)window;
 - (int)a11yPostNotificationCode:(unsigned int)notification forNode:(unsigned long long)node;
 @end
+
+/* The line, counted from 0, that the UTF-16 offset Index falls on: lines
+   are the runs between line breaks. Past the end, the last line. */
+static NSUInteger a11y_nsax_line_of(NSString *text, NSUInteger index) {
+    NSUInteger length = [text length];
+    NSUInteger start = 0;
+    NSUInteger line = 0;
+    while (start < length) {
+        NSRange run = [text lineRangeForRange:NSMakeRange(start, 0)];
+        if (index < run.location + run.length) {
+            return line;
+        }
+        start = run.location + run.length;
+        if (start < length) {
+            ++line;
+        }
+    }
+    return line;
+}
+
+/* Range, cut to a text Length code units long. */
+static NSRange a11y_nsax_clamp_range(NSRange range, NSUInteger length) {
+    NSUInteger first = range.location < length ? range.location : length;
+    NSUInteger room = length - first;
+    return NSMakeRange(first, range.length < room ? range.length : room);
+}
 
 @implementation A11yNSAXElement
 - (id)initWithSession:(unsigned long long)session
@@ -741,6 +777,60 @@ static NSString *a11y_nsax_element_key(unsigned long long session,
         default:
             return nil;
     }
+}
+
+/* The text a node shows, if it has any: the string, the caret (-1 for
+   none) and the selected run, in UTF-16 code units and within the string. */
+- (BOOL)a11yText:(NSString **)text caret:(NSInteger *)caret selection:(NSRange *)selection {
+    unsigned int value_kind = A11Y_NSAX_VALUE_NONE;
+    unsigned int items[128];
+    unsigned long long item_count = 0;
+    char *utf8;
+    unsigned long long utf8_used = 0;
+    NSString *string;
+    NSUInteger length;
+    NSUInteger first;
+    NSUInteger last;
+
+    if (a11y_value_callback == 0) {
+        return NO;
+    }
+    utf8 = (char *)malloc(A11Y_NSAX_MAX_UTF8_BYTES + 1u);
+    if (utf8 == 0) {
+        return NO;
+    }
+    memset(items, 0, sizeof(items));
+    if (a11y_value_callback(a11y_session, a11y_node, A11Y_NSAX_SELECTOR_TEXT_STATE, 0u,
+                            &value_kind, items, 128u, &item_count,
+                            utf8, A11Y_NSAX_MAX_UTF8_BYTES, &utf8_used, a11y_context) == 0
+        || value_kind != A11Y_NSAX_VALUE_TEXT || item_count < 3u
+        || utf8_used > A11Y_NSAX_MAX_UTF8_BYTES) {
+        free(utf8);
+        return NO;
+    }
+    string = [[[NSString alloc] initWithBytes:utf8
+                                       length:(NSUInteger)utf8_used
+                                     encoding:NSUTF8StringEncoding] autorelease];
+    free(utf8);
+    if (string == nil) {
+        return NO;
+    }
+    length = [string length];
+    first = items[1] < length ? items[1] : length;
+    last = items[2] < length ? items[2] : length;
+    if (last < first) {
+        last = first;
+    }
+    if (text != 0) {
+        *text = string;
+    }
+    if (caret != 0) {
+        *caret = (items[0] == 0u || items[0] - 1u > length) ? -1 : (NSInteger)(items[0] - 1u);
+    }
+    if (selection != 0) {
+        *selection = NSMakeRange(first, last - first);
+    }
+    return YES;
 }
 
 - (id)a11yCreateElementForNode:(unsigned long long)node {
@@ -883,12 +973,24 @@ static NSString *a11y_nsax_element_key(unsigned long long session,
     id value = [self a11yCopyValueForSelector:A11Y_NSAX_SELECTOR_ATTRIBUTE_NAMES
                                       operand:0u];
     NSArray *names = [value isKindOfClass:[NSArray class]] ? value : [NSArray array];
+    BOOL has_text = [self a11yText:0 caret:0 selection:0];
     /* In a window, an element also has a place on the screen, a window and
-       a parent, answered here rather than by the tree. */
-    if (a11y_attached_window != nil) {
+       a parent, answered here rather than by the tree; an element with text
+       has the text attributes VoiceOver reads it by. */
+    if (a11y_attached_window != nil || has_text) {
         NSMutableArray *all = [NSMutableArray arrayWithArray:names];
-        NSArray *more = [NSArray arrayWithObjects:@"AXPosition", @"AXSize", @"AXWindow",
-                                                  @"AXTopLevelUIElement", @"AXParent", nil];
+        NSMutableArray *more = [NSMutableArray array];
+        if (a11y_attached_window != nil) {
+            [more addObjectsFromArray:[NSArray arrayWithObjects:@"AXPosition", @"AXSize", @"AXWindow",
+                                                                @"AXTopLevelUIElement", @"AXParent", nil]];
+        }
+        if (has_text) {
+            [more addObjectsFromArray:[NSArray arrayWithObjects:@"AXValue", @"AXNumberOfCharacters",
+                                                                @"AXSelectedText", @"AXSelectedTextRange",
+                                                                @"AXSelectedTextRanges",
+                                                                @"AXVisibleCharacterRange",
+                                                                @"AXInsertionPointLineNumber", nil]];
+        }
         for (NSString *name in more) {
             if (![all containsObject:name]) {
                 [all addObject:name];
@@ -901,6 +1003,37 @@ static NSString *a11y_nsax_element_key(unsigned long long session,
 
 - (id)accessibilityAttributeValue:(NSString *)attribute {
     unsigned int operand;
+    NSString *text = nil;
+    NSInteger caret = -1;
+    NSRange selection = NSMakeRange(0, 0);
+    if (([attribute isEqualToString:@"AXValue"]
+         || [attribute isEqualToString:@"AXNumberOfCharacters"]
+         || [attribute isEqualToString:@"AXSelectedText"]
+         || [attribute isEqualToString:@"AXSelectedTextRange"]
+         || [attribute isEqualToString:@"AXSelectedTextRanges"]
+         || [attribute isEqualToString:@"AXVisibleCharacterRange"]
+         || [attribute isEqualToString:@"AXInsertionPointLineNumber"])
+        && [self a11yText:&text caret:&caret selection:&selection]) {
+        NSRange shown = selection;
+        if (shown.length == 0 && caret >= 0) {
+            shown = NSMakeRange((NSUInteger)caret, 0);
+        }
+        if ([attribute isEqualToString:@"AXValue"]) {
+            return text;
+        } else if ([attribute isEqualToString:@"AXNumberOfCharacters"]) {
+            return [NSNumber numberWithUnsignedInteger:[text length]];
+        } else if ([attribute isEqualToString:@"AXSelectedText"]) {
+            return [text substringWithRange:selection];
+        } else if ([attribute isEqualToString:@"AXSelectedTextRange"]) {
+            return [NSValue valueWithRange:shown];
+        } else if ([attribute isEqualToString:@"AXSelectedTextRanges"]) {
+            return [NSArray arrayWithObject:[NSValue valueWithRange:shown]];
+        } else if ([attribute isEqualToString:@"AXVisibleCharacterRange"]) {
+            return [NSValue valueWithRange:NSMakeRange(0, [text length])];
+        }
+        return [NSNumber numberWithUnsignedInteger:
+            a11y_nsax_line_of(text, shown.location)];
+    }
     if (a11y_attached_parent != nil && [attribute isEqualToString:@"AXParent"]) {
         return a11y_attached_parent;
     }
@@ -937,15 +1070,112 @@ static NSString *a11y_nsax_element_key(unsigned long long session,
 }
 
 - (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute {
+    if ([attribute isEqualToString:@"AXSelectedTextRange"]
+        || [attribute isEqualToString:@"AXSelectedTextRanges"]) {
+        return [self a11yText:0 caret:0 selection:0];
+    }
     return [self a11yDispatchSelector:A11Y_NSAX_SELECTOR_IS_ATTRIBUTE_SETTABLE
                               operand:a11y_nsax_attribute_operand(attribute)]
         != 0;
 }
 
 - (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute {
+    id range_value = value;
+    if ([attribute isEqualToString:@"AXSelectedTextRanges"] && [value isKindOfClass:[NSArray class]]) {
+        range_value = [(NSArray *)value count] > 0 ? [(NSArray *)value objectAtIndex:0] : nil;
+    }
+    if (([attribute isEqualToString:@"AXSelectedTextRange"]
+         || [attribute isEqualToString:@"AXSelectedTextRanges"])
+        && [range_value isKindOfClass:[NSValue class]]) {
+        NSRange range = [(NSValue *)range_value rangeValue];
+        NSUInteger end = range.location + range.length;
+        if (range.location <= 0xFFFFFFFFu && end >= range.location && end <= 0xFFFFFFFFu
+            && [self a11yDispatchSelector:A11Y_NSAX_SELECTOR_SELECT_TEXT_FIRST
+                                  operand:(unsigned int)range.location] != 0) {
+            [self a11yDispatchSelector:A11Y_NSAX_SELECTOR_SELECT_TEXT_LAST
+                               operand:(unsigned int)end];
+        }
+        return;
+    }
     (void)value;
     [self a11yDispatchSelector:A11Y_NSAX_SELECTOR_SET_VALUE
                        operand:a11y_nsax_attribute_operand(attribute)];
+}
+
+- (NSArray *)accessibilityParameterizedAttributeNames {
+    if (![self a11yText:0 caret:0 selection:0]) {
+        return [NSArray array];
+    }
+    return [NSArray arrayWithObjects:@"AXStringForRange", @"AXAttributedStringForRange",
+                                     @"AXLineForIndex", @"AXRangeForLine", @"AXRangeForIndex",
+                                     @"AXStyleRangeForIndex", @"AXBoundsForRange",
+                                     @"AXRangeForPosition", nil];
+}
+
+/* A node's text by range, line and index: its lines are the runs between
+   its line breaks, and every range lies within the node's own frame. */
+- (id)accessibilityAttributeValue:(NSString *)attribute forParameter:(id)parameter {
+    NSString *text = nil;
+    NSUInteger length;
+
+    if (![self a11yText:&text caret:0 selection:0]) {
+        return nil;
+    }
+    length = [text length];
+    if ([attribute isEqualToString:@"AXStringForRange"]
+        || [attribute isEqualToString:@"AXAttributedStringForRange"]
+        || [attribute isEqualToString:@"AXBoundsForRange"]) {
+        NSRange range;
+        if (![parameter isKindOfClass:[NSValue class]]) {
+            return nil;
+        }
+        range = a11y_nsax_clamp_range([(NSValue *)parameter rangeValue], length);
+        if ([attribute isEqualToString:@"AXStringForRange"]) {
+            return [text substringWithRange:range];
+        } else if ([attribute isEqualToString:@"AXAttributedStringForRange"]) {
+            return [[[NSAttributedString alloc] initWithString:[text substringWithRange:range]] autorelease];
+        } else {
+            NSRect screen;
+            if (![self a11yScreenFrame:&screen]) {
+                return nil;
+            }
+            return [NSValue valueWithRect:screen];
+        }
+    }
+    if ([attribute isEqualToString:@"AXLineForIndex"] && [parameter isKindOfClass:[NSNumber class]]) {
+        return [NSNumber numberWithUnsignedInteger:
+            a11y_nsax_line_of(text, [(NSNumber *)parameter unsignedIntegerValue])];
+    }
+    if ([attribute isEqualToString:@"AXRangeForLine"] && [parameter isKindOfClass:[NSNumber class]]) {
+        NSUInteger wanted = [(NSNumber *)parameter unsignedIntegerValue];
+        NSUInteger start = 0;
+        NSUInteger line = 0;
+        while (start < length) {
+            NSRange run = [text lineRangeForRange:NSMakeRange(start, 0)];
+            if (line == wanted) {
+                return [NSValue valueWithRange:run];
+            }
+            start = run.location + run.length;
+            ++line;
+        }
+        return [NSValue valueWithRange:NSMakeRange(length, 0)];
+    }
+    if (([attribute isEqualToString:@"AXRangeForIndex"]
+         || [attribute isEqualToString:@"AXStyleRangeForIndex"])
+        && [parameter isKindOfClass:[NSNumber class]]) {
+        NSUInteger index = [(NSNumber *)parameter unsignedIntegerValue];
+        if ([attribute isEqualToString:@"AXStyleRangeForIndex"]) {
+            return [NSValue valueWithRange:NSMakeRange(0, length)];
+        }
+        if (index >= length) {
+            return [NSValue valueWithRange:NSMakeRange(length, 0)];
+        }
+        return [NSValue valueWithRange:[text rangeOfComposedCharacterSequenceAtIndex:index]];
+    }
+    if ([attribute isEqualToString:@"AXRangeForPosition"]) {
+        return [NSValue valueWithRange:NSMakeRange(0, 0)];
+    }
+    return nil;
 }
 
 - (NSArray *)accessibilityActionNames {

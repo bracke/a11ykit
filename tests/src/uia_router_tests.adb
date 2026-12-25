@@ -8942,6 +8942,103 @@ begin
       end;
    end;
 
+   --  A node's text through TextPattern: its text in UTF-8, with the
+   --  selection in UTF-16 code units, and a selection Narrator makes there
+   --  handed to the application in characters.
+   declare
+      use Ada.Strings.Unbounded;
+      use type A11y.Native_Requests.Request_Kind;
+
+      package Native renames A11y.Windows_Backend.UIA_Native_Bridge;
+      package Callbacks renames A11y.Windows_Backend.UIA_Native_Callbacks;
+
+      type Bundle_Access is access A11y.Windows_Backend.UIA_Request_Router.Snapshot_Bundle;
+      type Registry_Access is access A11y.Windows_Backend.UIA_Provider_Registry.Provider_Registry;
+      type Table_Access is access A11y.Windows_Backend.UIA_COM_Object_Exports.COM_Object_Export_Table;
+
+      --  "aé😀b" in UTF-8: the smiley is two code units.
+      Text : constant String :=
+        "a" & Character'Val (16#C3#) & Character'Val (16#A9#)
+        & Character'Val (16#F0#) & Character'Val (16#9F#) & Character'Val (16#98#) & Character'Val (16#80#) & "b";
+      Tree : A11ykit.Tree.Accessibility_Tree;
+      Bundle : constant Bundle_Access := new A11y.Windows_Backend.UIA_Request_Router.Snapshot_Bundle;
+      Providers : constant Registry_Access := new A11y.Windows_Backend.UIA_Provider_Registry.Provider_Registry;
+      Objects : constant Table_Access := new A11y.Windows_Backend.UIA_COM_Object_Exports.COM_Object_Export_Table;
+      Session : constant A11y.Native_Identity.Backend_Session_Id := A11y.Native_Identity.Create_Session;
+      Root : A11y.Node_Ids.Node_Id;
+      Result : A11y.Results.Result;
+      Context : aliased Callbacks.Callback_Context;
+      Frame : array (0 .. 7) of aliased Native.Native_UInt64 := [others => 0];
+      Provider, Object : Interfaces.Unsigned_64;
+      Buffer : aliased String (1 .. 64) := [others => ' '];
+      Used, Caret, First, Last : aliased Native.Native_UInt32 := 99;
+      Code : Native.Native_UInt32;
+      Asked : A11y.Native_Requests.Request;
+
+      procedure Point_At (Item : Natural) is
+      begin
+         Callbacks.Ensure_Export (Context, Item, Provider, Object);
+         Frame := [others => 0];
+         Frame (0) := Native.Native_UInt64 (A11y.Native_Identity.To_Natural (Session));
+         Frame (1) := Provider;
+         Frame (2) := Object;
+      end Point_At;
+
+      function Ask (Room : Native.Native_UInt32 := 64) return Native.Native_UInt32 is
+        (Callbacks.Copy_Text_Callback
+           (Frame (0)'Access, Buffer'Address, Room, Used'Access, Caret'Access, First'Access, Last'Access,
+            Context'Address));
+   begin
+      Tree.Nodes.Append
+        (A11ykit.Tree.Node'(Node_Role => A11ykit.Role_Window, Bounds => (0, 0, 200, 100),
+                            Name => To_Unbounded_String ("Book"), Description => Null_Unbounded_String,
+                            Node_State => (Enabled => True, others => False), Parent => 0));
+      Tree.Nodes.Append
+        (A11ykit.Tree.Node'(Node_Role => A11ykit.Role_Unknown, Bounds => (0, 10, 200, 20),
+                            Name => To_Unbounded_String (Text), Description => Null_Unbounded_String,
+                            Node_State => (Enabled => True, others => False), Parent => 1));
+      Tree.Details.Append (A11ykit.Tree.Detail'(others => <>));
+      Tree.Details.Append
+        (A11ykit.Tree.Detail'(Has_Exact_Role => True, Exact_Role => A11y.Roles.Static_Text,
+                              Has_Content => True, Content => To_Unbounded_String (Text),
+                              Selection_First => 1, Selection_Last => 3, others => <>));
+
+      Root := A11ykit.UIA_Snapshots.Root_Node (Tree, Result);
+      A11ykit.UIA_Snapshots.Build_Snapshots (Tree, Root, Session, Bundle.all, Result);
+      Check (A11y.Results.Succeeded (Result), "UIA snapshot builds for a node with text: " & Result.Status'Image);
+      Context.Registry := Providers.all'Unchecked_Access;
+      Context.Object_Table := Objects.all'Unchecked_Access;
+      Context.Snapshots := Bundle.all'Unchecked_Access;
+      while A11y.Native_Requests.Pop (Asked) loop
+         null;
+      end loop;
+
+      Point_At (2);
+      Code := Ask;
+      Check (Code = 1 and then Natural (Used) = Text'Length and then Buffer (1 .. Text'Length) = Text,
+             "UIA TextPattern reads a node's text in UTF-8:" & Code'Image & Used'Image);
+      Check (Caret = 0 and then First = 1 and then Last = 4,
+             "UIA TextPattern's selection is in UTF-16 code units:" & Caret'Image & First'Image & Last'Image);
+      Code := Ask (Room => 4);
+      Check (Code = 1 and then Used = 3, "UIA TextPattern's text is cut before a character that would not fit");
+
+      Code := Callbacks.Select_Text_Callback (Frame (0)'Access, 1, 4, Context'Address);
+      Check (Code = 1 and then A11y.Native_Requests.Pop (Asked)
+             and then Asked.Kind = A11y.Native_Requests.Select_Text and then Asked.First = 1
+             and then Asked.Last = 3,
+             "UIA TextPattern's selection reaches the application in characters");
+      Code := Callbacks.Select_Text_Callback (Frame (0)'Access, 3, 3, Context'Address);
+      Check (Code = 1 and then A11y.Native_Requests.Pop (Asked)
+             and then Asked.Kind = A11y.Native_Requests.Set_Caret and then Asked.First = 2,
+             "an empty UIA selection moves the caret, inside a surrogate pair to its character");
+
+      Point_At (1);
+      Check (Ask = 0 and then Used = 0, "UIA TextPattern: a node without text has none");
+      Check (Callbacks.Select_Text_Callback (Frame (0)'Access, 0, 1, Context'Address) = 0
+             and then not A11y.Native_Requests.Pop (Asked),
+             "UIA TextPattern: nothing is selected in a node without text");
+   end;
+
    --  A screen reader selecting an item of a list, as Narrator does with
    --  SelectionItem.Select: the call succeeds and the application is asked to
    --  carry it out, for the item asked.

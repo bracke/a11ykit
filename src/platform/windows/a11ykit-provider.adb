@@ -166,6 +166,7 @@ package body A11ykit.Provider is
          return System.Null_Address;
       end if;
 
+      Native.Set_Text_Callbacks (Callbacks.Copy_Text_Callback'Access, Callbacks.Select_Text_Callback'Access);
       return
         Native.Create_Callback_Provider_Host_Window
           (Native.Native_UInt64 (A11y.Native_Identity.To_Natural (Session)),
@@ -735,10 +736,13 @@ package body A11ykit.Provider is
                     (case Raw.Kind is
                        when A11y.Native_Requests.Activate => Activate_Request,
                        when A11y.Native_Requests.Focus    => Focus_Request,
-                       when A11y.Native_Requests.Select_Item => Select_Request),
+                       when A11y.Native_Requests.Select_Item => Select_Request,
+                       when A11y.Native_Requests.Set_Caret => Set_Caret_Request,
+                       when A11y.Native_Requests.Select_Text => Select_Text_Request),
                   Node   => Index,
                   Bounds => Last_Tree.Nodes (Index).Bounds,
-                  others => <>);
+                  First  => Raw.First,
+                  Last   => Raw.Last);
                return True;
             end if;
          end;

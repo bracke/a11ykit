@@ -61,9 +61,10 @@ for `Next_Text_Request`, apart from `Next_Request`'s, so that an application
 that takes only the older requests loses neither kind. `Announce` has the
 screen reader speak a message, polite or assertive: an AT-SPI
 `object:announcement` event on Linux, a UI Automation notification on Windows
-10 1709 and later, and an announcement request on macOS. On Windows and macOS
-the text of a node is not yet served as UI Automation's TextPattern or as
-NSAccessibility's text attributes.
+10 1709 and later, and an announcement request on macOS. On Windows the same
+text is UI Automation's TextPattern, and on macOS NSAccessibility's text
+attributes; both count it in UTF-16 code units, and a selection made there
+comes to `Next_Text_Request` in characters, as on Linux.
 
 ## Backend Packages
 

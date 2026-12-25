@@ -403,6 +403,22 @@ Provider boundary admission for action-name discovery validates
 the action snapshot `Node_Id`, matching the node used by the router to derive
 the immutable NSAccessibility action set.
 
+## Node Text
+
+An element whose node has text adds `AXValue` (the text),
+`AXNumberOfCharacters`, `AXSelectedText`, `AXSelectedTextRange`,
+`AXSelectedTextRanges`, `AXVisibleCharacterRange` and
+`AXInsertionPointLineNumber` to its attributes, and answers the parameterized
+`AXStringForRange`, `AXAttributedStringForRange`, `AXLineForIndex`,
+`AXRangeForLine`, `AXRangeForIndex`, `AXStyleRangeForIndex`, `AXBoundsForRange`
+and `AXRangeForPosition`. The bridge asks Ada for the text through selector 13
+of the value callback: the text in UTF-8, with the caret and selection in
+UTF-16 code units. Lines are the runs between line breaks, and every range's
+bounds are the element's own frame. Setting `AXSelectedTextRange` sends its
+start (selector 14) and then its end (selector 15); Ada queues a caret or
+selection request, in characters, for `Next_Text_Request`. A text over 64 KiB
+is cut before the character that would not fit.
+
 ## Native Values
 
 NSString and NSArray scaffolds enforce common native-value resource limits,

@@ -2,6 +2,7 @@ with System.Address_To_Access_Conversions;
 with Ada.Unchecked_Conversion;
 
 with Ada.Strings.Unbounded;
+with Ada.Strings.Wide_Wide_Unbounded;
 
 with A11y.Windows_Backend.UIA_COM_Exports;
 with A11y.Windows_Backend.UIA_Fragments;
@@ -20,6 +21,7 @@ with A11y.Native_Identity;
 with A11y.Native_Requests;
 with A11y.Node_Ids;
 with A11y.Semantic_Snapshots;
+with A11y.UTF16_Text;
 with A11y.Values;
 
 package body A11y.Windows_Backend.UIA_Native_Callbacks is
@@ -376,6 +378,136 @@ package body A11y.Windows_Backend.UIA_Native_Callbacks is
          null;
    end Retarget;
 
+   --  The published node a text request's Frame names, if it shows text.
+   function Text_Node
+     (Frame   : access constant Native.Native_UInt64;
+      Context : System.Address)
+      return A11y.Node_Ids.Node_Id
+   is
+      View       : Context_Conversions.Object_Pointer;
+      Frame_View : Frame_Conversions.Object_Pointer;
+      Node       : A11y.Node_Ids.Node_Id;
+   begin
+      if Frame = null or else Context = System.Null_Address then
+         return A11y.Node_Ids.No_Node;
+      end if;
+      View := Context_Conversions.To_Pointer (Context);
+      Frame_View := Frame_Conversions.To_Pointer (Frame.all'Address);
+      if View = null
+        or else Frame_View = null
+        or else View.Registry = null
+        or else View.Snapshots = null
+        or else not View.Snapshots.Properties.Use_Node_Metadata
+      then
+         return A11y.Node_Ids.No_Node;
+      end if;
+      Node := Node_Of (View, Frame_View (0), Frame_View (1));
+      if A11y.Node_Ids.Is_Valid (Node)
+        and then A11y.Semantic_Snapshots.Has_Node (View.Snapshots.Properties.Nodes, Node)
+        and then A11y.Semantic_Snapshots.Metadata (View.Snapshots.Properties.Nodes, Node).Has_Content
+      then
+         return Node;
+      end if;
+      return A11y.Node_Ids.No_Node;
+   exception
+      when others =>
+         return A11y.Node_Ids.No_Node;
+   end Text_Node;
+
+   Max_Text_Copy : constant Natural := 65_536;
+
+   type Text_Bytes is array (Natural range 0 .. Max_Text_Copy - 1) of aliased Interfaces.C.char
+   with Convention => C;
+
+   package Text_Bytes_Conversions is new System.Address_To_Access_Conversions (Text_Bytes);
+
+   function Copy_Text_Callback
+     (Frame    : access constant Native.Native_UInt64;
+      Buffer   : System.Address;
+      Capacity : Native.Native_UInt32;
+      Used     : access Native.Native_UInt32;
+      Caret    : access Native.Native_UInt32;
+      First    : access Native.Native_UInt32;
+      Last     : access Native.Native_UInt32;
+      Context  : System.Address)
+      return Native.Native_UInt32
+   is
+      Node : constant A11y.Node_Ids.Node_Id := Text_Node (Frame, Context);
+   begin
+      if Used = null or else Caret = null or else First = null or else Last = null then
+         return 0;
+      end if;
+      Used.all := 0;
+      Caret.all := 0;
+      First.all := 0;
+      Last.all := 0;
+      if not A11y.Node_Ids.Is_Valid (Node) or else Buffer = System.Null_Address then
+         return 0;
+      end if;
+      declare
+         View     : constant Context_Conversions.Object_Pointer :=
+           Context_Conversions.To_Pointer (Context);
+         Metadata : constant A11y.Semantic_Snapshots.Node_Metadata :=
+           A11y.Semantic_Snapshots.Metadata (View.Snapshots.Properties.Nodes, Node);
+         Room     : constant Natural :=
+           (if Capacity < Native.Native_UInt32 (Max_Text_Copy) then Natural (Capacity) else Max_Text_Copy);
+         Text     : constant String := A11y.UTF16_Text.UTF8_Prefix (Metadata.Content, Room);
+         Target   : constant Text_Bytes_Conversions.Object_Pointer :=
+           Text_Bytes_Conversions.To_Pointer (Buffer);
+      begin
+         for Index in Text'Range loop
+            Target (Index - Text'First) := Interfaces.C.char (Text (Index));
+         end loop;
+         Used.all := Native.Native_UInt32 (Text'Length);
+         Caret.all :=
+           (if Metadata.Caret >= 0
+            then Native.Native_UInt32 (A11y.UTF16_Text.To_UTF16 (Metadata.Content, Metadata.Caret) + 1)
+            else 0);
+         First.all :=
+           Native.Native_UInt32 (A11y.UTF16_Text.To_UTF16 (Metadata.Content, Metadata.Selection_First));
+         Last.all := Native.Native_UInt32 (A11y.UTF16_Text.To_UTF16 (Metadata.Content, Metadata.Selection_Last));
+         return 1;
+      end;
+   exception
+      when others =>
+         return 0;
+   end Copy_Text_Callback;
+
+   function Select_Text_Callback
+     (Frame   : access constant Native.Native_UInt64;
+      First   : Native.Native_UInt32;
+      Last    : Native.Native_UInt32;
+      Context : System.Address)
+      return Native.Native_UInt32
+   is
+      Node : constant A11y.Node_Ids.Node_Id := Text_Node (Frame, Context);
+   begin
+      if not A11y.Node_Ids.Is_Valid (Node)
+        or else First > Native.Native_UInt32 (Natural'Last)
+        or else Last > Native.Native_UInt32 (Natural'Last)
+      then
+         return 0;
+      end if;
+      declare
+         View    : constant Context_Conversions.Object_Pointer :=
+           Context_Conversions.To_Pointer (Context);
+         Content : constant Ada.Strings.Wide_Wide_Unbounded.Unbounded_Wide_Wide_String :=
+           A11y.Semantic_Snapshots.Metadata (View.Snapshots.Properties.Nodes, Node).Content;
+         From    : constant Natural := A11y.UTF16_Text.From_UTF16 (Content, Natural (First));
+         To      : constant Natural := A11y.UTF16_Text.From_UTF16 (Content, Natural (Last));
+      begin
+         if To > From then
+            A11y.Native_Requests.Push ((A11y.Native_Requests.Select_Text, Node, From, To));
+         else
+            A11y.Native_Requests.Push ((A11y.Native_Requests.Set_Caret, Node, From, From));
+         end if;
+         return 1;
+      end;
+   exception
+      when others =>
+         return 0;
+   end Select_Text_Callback;
+
    function Dispatch_Interface_Frame_Callback
      (Frame   : access constant Native.Native_UInt64;
       Context : System.Address)
@@ -433,19 +565,22 @@ package body A11y.Windows_Backend.UIA_Native_Callbacks is
               = A11y.Windows_Backend.UIA_ABI_Surface.Method_Code
                   (A11y.Windows_Backend.UIA_ABI_Surface.Invoke_Provider_Invoke)
          then
-            A11y.Native_Requests.Push ((A11y.Native_Requests.Activate, Context_View.Snapshots.Properties.Id));
+            A11y.Native_Requests.Push
+              ((A11y.Native_Requests.Activate, Context_View.Snapshots.Properties.Id, others => <>));
          elsif Request_Frame.Method_Code
               = A11y.Windows_Backend.UIA_ABI_Surface.Method_Code
                   (A11y.Windows_Backend.UIA_ABI_Surface.Selection_Item_Provider_Select)
          then
             --  Selecting an item is what a single click does -- not an
             --  activation, which would open it.
-            A11y.Native_Requests.Push ((A11y.Native_Requests.Select_Item, Context_View.Snapshots.Properties.Id));
+            A11y.Native_Requests.Push
+              ((A11y.Native_Requests.Select_Item, Context_View.Snapshots.Properties.Id, others => <>));
          elsif Request_Frame.Method_Code
               = A11y.Windows_Backend.UIA_ABI_Surface.Method_Code
                   (A11y.Windows_Backend.UIA_ABI_Surface.Fragment_Set_Focus)
          then
-            A11y.Native_Requests.Push ((A11y.Native_Requests.Focus, Context_View.Snapshots.Properties.Id));
+            A11y.Native_Requests.Push
+              ((A11y.Native_Requests.Focus, Context_View.Snapshots.Properties.Id, others => <>));
          end if;
       end if;
       return Native.Native_UInt32 (Context_View.Last_HResult_Code);

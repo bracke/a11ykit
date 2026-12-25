@@ -1,6 +1,7 @@
 with System.Address_To_Access_Conversions;
 
 with Ada.Strings.Unbounded;
+with Ada.Strings.Wide_Wide_Unbounded;
 with Interfaces.C;
 
 with A11y.MacOS_Backend.NSAccessibility_Actions;
@@ -15,6 +16,7 @@ with A11y.Native_Requests;
 with A11y.Node_Ids;
 with A11y.Relations;
 with A11y.Semantic_Snapshots;
+with A11y.UTF16_Text;
 
 package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
 
@@ -33,6 +35,16 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
    Native_Value_Integer : constant Native.Native_UInt32 := 5;
    Native_Value_Role : constant Native.Native_UInt32 := 6;
    Native_Value_Rectangle : constant Native.Native_UInt32 := 7;
+   --  A node's text: UTF-8, with the caret plus one (0: none) and the
+   --  selected run, in UTF-16 code units, as three items.
+   Native_Value_Text : constant Native.Native_UInt32 := 8;
+
+   --  What the bridge asks of a node's text, outside the router: its text,
+   --  and a selection a screen reader sets, first where it starts and then
+   --  where it ends (an empty one is the caret), in UTF-16 code units.
+   Text_State_Selector   : constant Native.Native_UInt32 := 13;
+   Select_First_Selector : constant Native.Native_UInt32 := 14;
+   Select_Last_Selector  : constant Native.Native_UInt32 := 15;
 
    Max_Item_Copy : constant Natural := 128;
    Max_UTF8_Copy : constant Natural := 65_536;
@@ -62,6 +74,9 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
    --  Set by the first call any assistive technology makes into the tree;
    --  written on the thread the window system calls back on.
    Queried : Boolean := False with Atomic;
+
+   --  Where the selection being set starts, until its end comes.
+   Pending_First : Natural := 0;
 
    function Was_Queried return Boolean is (Queried);
 
@@ -190,6 +205,46 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
          null;
    end Retarget;
 
+   --  The published node of the element Element_Code names, if it has text.
+   function Text_Node
+     (View         : Context_Conversions.Object_Pointer;
+      Session_Code : Native.Native_UInt64;
+      Element_Code : Native.Native_UInt64)
+      return A11y.Node_Ids.Node_Id
+   is
+      Registered : A11y.MacOS_Backend.NSAccessibility_Element_Registry.Element_Record_Snapshot;
+      Result     : A11y.Results.Result;
+   begin
+      if View = null
+        or else View.Registry = null
+        or else View.Snapshots = null
+        or else Session_Code = 0
+        or else Element_Code = 0
+        or else Session_Code > Native.Native_UInt64 (Natural'Last)
+        or else Element_Code > Native.Native_UInt64 (Natural'Last)
+        or else not View.Snapshots.Properties.Use_Node_Metadata
+      then
+         return A11y.Node_Ids.No_Node;
+      end if;
+      A11y.MacOS_Backend.NSAccessibility_Element_Registry.Resolve_Element
+        (View.Registry.all,
+         A11y.Native_Identity.From_Natural (Natural (Session_Code)),
+         A11y.MacOS_Backend.NSAccessibility_Element_Registry.From_Natural (Natural (Element_Code)),
+         Registered,
+         Result);
+      if A11y.Results.Failed (Result)
+        or else not A11y.Semantic_Snapshots.Has_Node (View.Snapshots.Properties.Nodes, Registered.Element.Node)
+        or else not A11y.Semantic_Snapshots.Metadata
+          (View.Snapshots.Properties.Nodes, Registered.Element.Node).Has_Content
+      then
+         return A11y.Node_Ids.No_Node;
+      end if;
+      return Registered.Element.Node;
+   exception
+      when others =>
+         return A11y.Node_Ids.No_Node;
+   end Text_Node;
+
    function Dispatch
      (Session  : Native.Native_UInt64;
       Node     : Native.Native_UInt64;
@@ -235,17 +290,20 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
          if Selector = ABI.Selector_Code (ABI.Accessibility_Perform_Action)
            and then Reply.Status = A11y.Results.Success
          then
-            A11y.Native_Requests.Push ((A11y.Native_Requests.Activate, View.Snapshots.Properties.Id));
+            A11y.Native_Requests.Push
+              ((A11y.Native_Requests.Activate, View.Snapshots.Properties.Id, others => <>));
          elsif Selector = ABI.Selector_Code (ABI.Accessibility_Set_Value)
            and then Operand = ABI.Attribute_Code (A11y.MacOS_Backend.NSAccessibility_Properties.Focused)
          then
-            A11y.Native_Requests.Push ((A11y.Native_Requests.Focus, View.Snapshots.Properties.Id));
+            A11y.Native_Requests.Push
+              ((A11y.Native_Requests.Focus, View.Snapshots.Properties.Id, others => <>));
          elsif Selector = ABI.Selector_Code (ABI.Accessibility_Set_Value)
            and then Operand = ABI.Attribute_Code (A11y.MacOS_Backend.NSAccessibility_Properties.Selected)
          then
             --  Selecting an item is what a single click does -- not an
             --  activation, which would open it.
-            A11y.Native_Requests.Push ((A11y.Native_Requests.Select_Item, View.Snapshots.Properties.Id));
+            A11y.Native_Requests.Push
+              ((A11y.Native_Requests.Select_Item, View.Snapshots.Properties.Id, others => <>));
          end if;
       end if;
       return Reply.Status = A11y.Results.Success;
@@ -441,6 +499,32 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
       Routed : Router.Routed_Reply;
    begin
       Queried := True;
+      if Selector = Select_First_Selector or else Selector = Select_Last_Selector then
+         declare
+            View   : constant Context_Conversions.Object_Pointer := Context_View (Context);
+            Target : constant A11y.Node_Ids.Node_Id := Text_Node (View, Session, Node);
+         begin
+            if not A11y.Node_Ids.Is_Valid (Target) or else Operand > Native.Native_UInt32 (Natural'Last) then
+               return Failure;
+            elsif Selector = Select_First_Selector then
+               Pending_First := Natural (Operand);
+               return Success;
+            end if;
+            declare
+               Content : constant Ada.Strings.Wide_Wide_Unbounded.Unbounded_Wide_Wide_String :=
+                 A11y.Semantic_Snapshots.Metadata (View.Snapshots.Properties.Nodes, Target).Content;
+               First   : constant Natural := A11y.UTF16_Text.From_UTF16 (Content, Pending_First);
+               Last    : constant Natural := A11y.UTF16_Text.From_UTF16 (Content, Natural (Operand));
+            begin
+               if Last > First then
+                  A11y.Native_Requests.Push ((A11y.Native_Requests.Select_Text, Target, First, Last));
+               else
+                  A11y.Native_Requests.Push ((A11y.Native_Requests.Set_Caret, Target, First, First));
+               end if;
+               return Success;
+            end;
+         end;
+      end if;
       return
         (if Dispatch (Session, Node, Selector, Operand, Context, Routed)
          then Success
@@ -471,6 +555,42 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
    begin
       Queried := True;
       Reset_Out_Parameters (Value_Kind, Item_Count, UTF8_Used);
+
+      if Selector = Text_State_Selector then
+         declare
+            View   : constant Context_Conversions.Object_Pointer := Context_View (Context);
+            Target : constant A11y.Node_Ids.Node_Id := Text_Node (View, Session, Node);
+         begin
+            if Value_Kind = null or else not A11y.Node_Ids.Is_Valid (Target) then
+               return Failure;
+            end if;
+            declare
+               Metadata : constant A11y.Semantic_Snapshots.Node_Metadata :=
+                 A11y.Semantic_Snapshots.Metadata (View.Snapshots.Properties.Nodes, Target);
+               Room     : constant Natural :=
+                 (if UTF8_Capacity < Native.Native_UInt64 (Max_UTF8_Copy) then Natural (UTF8_Capacity)
+                  else Max_UTF8_Copy);
+            begin
+               Values (0) :=
+                 (if Metadata.Caret >= 0
+                  then Native.Native_UInt32 (A11y.UTF16_Text.To_UTF16 (Metadata.Content, Metadata.Caret) + 1)
+                  else 0);
+               Values (1) :=
+                 Native.Native_UInt32 (A11y.UTF16_Text.To_UTF16 (Metadata.Content, Metadata.Selection_First));
+               Values (2) :=
+                 Native.Native_UInt32 (A11y.UTF16_Text.To_UTF16 (Metadata.Content, Metadata.Selection_Last));
+               if not Copy_UTF8
+                   (A11y.UTF16_Text.UTF8_Prefix (Metadata.Content, Room), UTF8_Buffer, UTF8_Capacity, UTF8_Used)
+                 or else not Copy_Items (Items, Item_Capacity, Item_Count, Values, 3)
+               then
+                  Reset_Out_Parameters (Value_Kind, Item_Count, UTF8_Used);
+                  return Failure;
+               end if;
+               Value_Kind.all := Native_Value_Text;
+               return Success;
+            end;
+         end;
+      end if;
 
       if Value_Kind = null
         or else not Dispatch

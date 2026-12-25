@@ -50,6 +50,7 @@ with A11y.Properties;
 with A11y.Relations;
 with A11y.Resource_Limits;
 with A11y.Results;
+with A11y.Native_Requests;
 with A11y.Roles;
 with A11y.Semantic_Snapshots;
 with A11y.Selection;
@@ -8451,6 +8452,110 @@ begin
            (Objects (0), ABI.Attribute_Code (A11y.MacOS_Backend.NSAccessibility_Properties.Title))
          and then UTF8 (1 .. Natural (UTF8_Used)) = "first.txt",
          "macOS pointing finds the item under the point");
+   end;
+
+   --  A node's text as VoiceOver reads it: its text in UTF-8, with the
+   --  selection in UTF-16 code units; a selection VoiceOver sets, first its
+   --  start and then its end, reaches the application in characters.
+   declare
+      use type Interfaces.Unsigned_64;
+      use type A11y.MacOS_Backend.NSAccessibility_Native_Bridge.Native_Status;
+      use type A11y.Native_Requests.Request_Kind;
+      use Ada.Strings.Unbounded;
+
+      package Native renames A11y.MacOS_Backend.NSAccessibility_Native_Bridge;
+      package Callbacks renames A11y.MacOS_Backend.NSAccessibility_Native_Callbacks;
+      package ABI renames A11y.MacOS_Backend.NSAccessibility_ABI_Surface;
+
+      type Bundle_Access is access A11y.MacOS_Backend.NSAccessibility_Request_Router.Snapshot_Bundle;
+      type Registry_Access is access A11y.MacOS_Backend.NSAccessibility_Element_Registry.Element_Registry;
+
+      --  "aé😀b" in UTF-8: the smiley is two code units.
+      Text : constant String :=
+        "a" & Character'Val (16#C3#) & Character'Val (16#A9#)
+        & Character'Val (16#F0#) & Character'Val (16#9F#) & Character'Val (16#98#) & Character'Val (16#80#) & "b";
+      Tree : A11ykit.Tree.Accessibility_Tree;
+      Bundle : constant Bundle_Access := new A11y.MacOS_Backend.NSAccessibility_Request_Router.Snapshot_Bundle;
+      Elements : constant Registry_Access :=
+        new A11y.MacOS_Backend.NSAccessibility_Element_Registry.Element_Registry;
+      Session : constant A11y.Native_Identity.Backend_Session_Id := A11y.Native_Identity.Create_Session;
+      Session_Code : constant Native.Native_UInt64 :=
+        Native.Native_UInt64 (A11y.Native_Identity.To_Natural (Session));
+      Root : A11y.Node_Ids.Node_Id;
+      Result : A11y.Results.Result;
+      Export : A11y.MacOS_Backend.NSAccessibility_Public_Roots.Public_Root_Export_Report;
+      Context : aliased Callbacks.Callback_Context :=
+        (Registry => Elements.all'Unchecked_Access, Snapshots => Bundle.all'Unchecked_Access, others => <>);
+      Objects : array (0 .. 31) of aliased Native.Native_UInt64 := [others => 0];
+      Object_Count : aliased Native.Native_UInt64 := 0;
+      Value_Kind : aliased Native.Native_UInt32 := 0;
+      Items : array (0 .. 127) of aliased Native.Native_UInt32 := [others => 0];
+      Item_Count : aliased Native.Native_UInt64 := 0;
+      UTF8 : String (1 .. 512) := [others => ' '];
+      UTF8_Used : aliased Native.Native_UInt64 := 0;
+      Asked : A11y.Native_Requests.Request;
+
+      function Text_State (Element : Native.Native_UInt64) return Boolean is
+        (Callbacks.Copy_Value_Callback
+           (Session_Code, Element, 13, 0, Value_Kind'Access, Items'Address, Native.Native_UInt64 (Items'Length),
+            Item_Count'Access, UTF8'Address, Native.Native_UInt64 (UTF8'Length), UTF8_Used'Access,
+            Context'Address) /= Native.Native_Status (0));
+
+      function Set (Element : Native.Native_UInt64; Selector, Offset : Native.Native_UInt32) return Boolean is
+        (Callbacks.Dispatch_Selector_Callback (Session_Code, Element, Selector, Offset, Context'Address)
+         /= Native.Native_Status (0));
+   begin
+      Tree.Nodes.Append
+        (A11ykit.Tree.Node'(Node_Role => A11ykit.Role_Window, Bounds => (0, 0, 200, 100),
+                            Name => To_Unbounded_String ("Book"), Description => Null_Unbounded_String,
+                            Node_State => (Enabled => True, others => False), Parent => 0));
+      Tree.Nodes.Append
+        (A11ykit.Tree.Node'(Node_Role => A11ykit.Role_Unknown, Bounds => (0, 10, 200, 20),
+                            Name => To_Unbounded_String (Text), Description => Null_Unbounded_String,
+                            Node_State => (Enabled => True, others => False), Parent => 1));
+      Tree.Details.Append (A11ykit.Tree.Detail'(others => <>));
+      Tree.Details.Append
+        (A11ykit.Tree.Detail'(Has_Exact_Role => True, Exact_Role => A11y.Roles.Static_Text,
+                              Has_Content => True, Content => To_Unbounded_String (Text),
+                              Caret => 2, Selection_First => 1, Selection_Last => 3, others => <>));
+      Root := A11ykit.MacOS_Snapshots.Root_Node (Tree, Result);
+      A11ykit.MacOS_Snapshots.Build_Snapshots (Tree, Root, Session, Bundle.all, Result);
+      Check (A11y.Results.Succeeded (Result), "macOS snapshot builds for a node with text: " & Result.Status'Image);
+      A11y.MacOS_Backend.NSAccessibility_Public_Roots.Export_Public_Root
+        (Elements.all, Session, Root, Root, Export);
+      while A11y.Native_Requests.Pop (Asked) loop
+         null;
+      end loop;
+      Check
+        (Callbacks.Copy_Object_Callback
+           (Session_Code, Native.Native_UInt64 (A11y.Node_Ids.To_Natural (Root)),
+            ABI.Selector_Code (ABI.Accessibility_Children), 0, 0, 0,
+            Objects'Address, Native.Native_UInt64 (Objects'Length), Object_Count'Access,
+            Context'Address) /= Native.Native_Status (0)
+         and then Object_Count = 1,
+         "macOS: the window answers its text node");
+
+      Check (Text_State (Objects (0)) and then Value_Kind = 8
+             and then UTF8 (1 .. Natural (UTF8_Used)) = Text and then Item_Count = 3,
+             "macOS: a node's text is read in UTF-8");
+      Check (Items (0) = 3 and then Items (1) = 1 and then Items (2) = 4,
+             "macOS: the caret and selection are in UTF-16 code units:"
+             & Items (0)'Image & Items (1)'Image & Items (2)'Image);
+      Check (not Text_State (Native.Native_UInt64 (A11y.Node_Ids.To_Natural (Root))),
+             "macOS: a node without text has none");
+
+      Check (Set (Objects (0), 14, 1) and then Set (Objects (0), 15, 4)
+             and then A11y.Native_Requests.Pop (Asked)
+             and then Asked.Kind = A11y.Native_Requests.Select_Text
+             and then Asked.First = 1 and then Asked.Last = 3,
+             "macOS: a selection VoiceOver sets reaches the application in characters");
+      Check (Set (Objects (0), 14, 3) and then Set (Objects (0), 15, 3)
+             and then A11y.Native_Requests.Pop (Asked)
+             and then Asked.Kind = A11y.Native_Requests.Set_Caret and then Asked.First = 2,
+             "macOS: an empty selection moves the caret, inside a surrogate pair to its character");
+      Check (not Set (Native.Native_UInt64 (A11y.Node_Ids.To_Natural (Root)), 14, 0)
+             and then not A11y.Native_Requests.Pop (Asked),
+             "macOS: nothing is selected in a node without text");
    end;
 
    if Failures = 0 then

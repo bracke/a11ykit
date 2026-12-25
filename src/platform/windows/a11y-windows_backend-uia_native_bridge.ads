@@ -764,6 +764,38 @@ package A11y.Windows_Backend.UIA_Native_Bridge is
    with Import, Convention => C,
         External_Name => "a11y_uia_raise_automation_event";
 
+   --  A node's text for TextPattern, from the provider Frame names: UTF-8,
+   --  at most Capacity bytes, the caret plus one (0: none) and the selected
+   --  run, in UTF-16 code units. Answers 1 for a node with text, 0 else.
+   type UIA_Text_Callback is access function
+     (Frame    : access constant Native_UInt64;
+      Buffer   : System.Address;
+      Capacity : Native_UInt32;
+      Used     : access Native_UInt32;
+      Caret    : access Native_UInt32;
+      First    : access Native_UInt32;
+      Last     : access Native_UInt32;
+      Context  : System.Address)
+      return Native_UInt32
+   with Convention => C;
+
+   --  A selection a screen reader made in a node's text, in UTF-16 code
+   --  units; an empty one moves the caret. Answers 1 when taken.
+   type UIA_Select_Text_Callback is access function
+     (Frame   : access constant Native_UInt64;
+      First   : Native_UInt32;
+      Last    : Native_UInt32;
+      Context : System.Address)
+      return Native_UInt32
+   with Convention => C;
+
+   --  What every provider's TextPattern asks its text of.
+   procedure Set_Text_Callbacks
+     (Text   : UIA_Text_Callback;
+      Select_Text : UIA_Select_Text_Callback)
+   with Import, Convention => C,
+        External_Name => "a11y_uia_set_text_callbacks";
+
    --  Text: UTF-16, NUL-terminated; Assertive 1 interrupts, 0 waits.
    function Raise_Notification
      (Handle    : System.Address;

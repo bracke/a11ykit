@@ -484,6 +484,24 @@ ready only for active surfaces. The bridge does not infer topmost or wait-idle
 state from HWND details because those concepts are not yet present in the
 common semantic model.
 
+## Node Text
+
+A node with text answers `GetPatternProvider (UIA_TextPatternId)` with a
+TextPattern of its own, built in the C bridge from the node's text, which it
+asks of Ada through the callback `a11y_uia_set_text_callbacks` installs: the
+text in UTF-8, its caret and its selection in UTF-16 code units. A range
+moves and expands by character (never inside a surrogate pair), word (after
+blanks), line and paragraph (after a line break); format, page and document
+are the whole text. `GetText`, `FindText`, `Compare`, `CompareEndpoints`,
+`MoveEndpointByRange` and `GetEnclosingElement` work on that text, and every
+range's rectangle is the node's own. `GetSelection` answers the selection, or
+the caret when nothing is selected. `Select` hands the run to Ada, which
+queues a caret or selection request, in characters, for `Next_Text_Request`;
+`AddToSelection` and `RemoveFromSelection` are refused, since a node has one
+selection. The text is asked for anew on each call, so a range never outlives
+the text it was made in; a text over 64 KiB is cut before the character that
+would not fit.
+
 ## Native Values
 
 BSTR and SAFEARRAY scaffolds enforce common native-value resource limits,

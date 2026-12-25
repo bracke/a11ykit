@@ -18,6 +18,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include <stdio.h>
+#include <wctype.h>
 
 /* A11YKIT_TRACE: each call UI Automation makes into a provider, on stderr. */
 static int a11y_uia_trace_state = -1;
@@ -113,6 +114,35 @@ typedef uint32_t (*a11y_uia_navigation_callback)(const uint64_t *frame,
                                                  uint64_t *target_provider,
                                                  uint64_t *target_object,
                                                  void *context);
+
+/* A node's text, for TextPattern: Frame is the provider's (session,
+   provider, object token); its text comes as UTF-8, at most Capacity bytes,
+   with the caret plus one (0: none) and the selected run, in UTF-16 code
+   units. Answers 1 for a node with text. */
+typedef uint32_t (*a11y_uia_text_callback)(const uint64_t *frame,
+                                           char *buffer,
+                                           uint32_t capacity,
+                                           uint32_t *used,
+                                           uint32_t *caret,
+                                           uint32_t *first,
+                                           uint32_t *last,
+                                           void *context);
+/* A selection a screen reader made in a node's text, in UTF-16 code units;
+   an empty one moves the caret. Answers 1 when taken. */
+typedef uint32_t (*a11y_uia_select_text_callback)(const uint64_t *frame,
+                                                  uint32_t first,
+                                                  uint32_t last,
+                                                  void *context);
+
+static a11y_uia_text_callback a11y_uia_text_query_fn = 0;
+static a11y_uia_select_text_callback a11y_uia_select_text_fn = 0;
+
+void a11y_uia_set_text_callbacks(a11y_uia_text_callback text,
+                                 a11y_uia_select_text_callback select_text)
+{
+    a11y_uia_text_query_fn = text;
+    a11y_uia_select_text_fn = select_text;
+}
 
 uint32_t a11y_uia_bridge_is_windows(void)
 {
@@ -1118,6 +1148,12 @@ static HRESULT STDMETHODCALLTYPE a11y_uia_callback_provider_get_options(
     return hr;
 }
 
+static int a11y_uia_text_fetch(struct a11y_uia_callback_provider *provider,
+                               WCHAR **text, int *length, int *caret,
+                               int *first, int *last);
+static HRESULT a11y_uia_text_pattern_create(
+    struct a11y_uia_callback_provider *provider, IUnknown **result);
+
 static HRESULT STDMETHODCALLTYPE a11y_uia_callback_provider_get_pattern_impl(
     IRawElementProviderSimple *self,
     PATTERNID pattern_id,
@@ -1130,6 +1166,13 @@ static HRESULT STDMETHODCALLTYPE a11y_uia_callback_provider_get_pattern_impl(
         return E_INVALIDARG;
     }
     *result = 0;
+    /* A node with text is read through TextPattern, from its own text. */
+    if (pattern_id == UIA_TextPatternId) {
+        if (provider != 0 && a11y_uia_text_fetch(provider, 0, 0, 0, 0, 0)) {
+            return a11y_uia_text_pattern_create(provider, result);
+        }
+        return S_OK;
+    }
     if (provider->report != 0) {
         provider->report->pattern_callback_session = provider->session;
         provider->report->pattern_callback_provider = provider->provider;
@@ -3868,6 +3911,797 @@ static LRESULT CALLBACK a11y_uia_callback_provider_probe_window_proc(
 
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
+
+/* ------------------------------------------------------------------------
+   TextPattern: a node's text, by character, word, line and paragraph, as
+   Narrator reads it. Offsets are in UTF-16 code units; the text is asked of
+   the application anew on each call, so a range never outlives its text.
+   ------------------------------------------------------------------------ */
+
+#ifndef UIA_TextPatternId
+#define UIA_TextPatternId 10014
+#endif
+#ifndef UIA_IsReadOnlyAttributeId
+#define UIA_IsReadOnlyAttributeId 40015
+#endif
+#ifndef UIA_E_ELEMENTNOTAVAILABLE
+#define UIA_E_ELEMENTNOTAVAILABLE ((HRESULT)0x80040201L)
+#endif
+#ifndef UIA_E_INVALIDOPERATION
+#define UIA_E_INVALIDOPERATION ((HRESULT)0x80131509L)
+#endif
+
+#define A11Y_UIA_TEXT_BYTES 65536u
+
+struct a11y_uia_text_pattern {
+    const ITextProviderVtbl *lpVtbl;
+    volatile LONG refs;
+    struct a11y_uia_callback_provider *provider;
+};
+
+struct a11y_uia_text_range {
+    const ITextRangeProviderVtbl *lpVtbl;
+    volatile LONG refs;
+    struct a11y_uia_callback_provider *provider;
+    int start;
+    int end;
+};
+
+static const ITextProviderVtbl a11y_uia_text_pattern_vtbl;
+static const ITextRangeProviderVtbl a11y_uia_text_range_vtbl;
+
+/* The node's text, caret and selection; Text, when asked for, is the
+   caller's to free. Answers 1 for a node with text. */
+static int a11y_uia_text_fetch(struct a11y_uia_callback_provider *provider,
+                               WCHAR **text, int *length, int *caret,
+                               int *first, int *last) {
+    uint64_t frame[6];
+    char *utf8;
+    uint32_t used = 0, caret_code = 0, first_code = 0, last_code = 0;
+    int units;
+    WCHAR *wide;
+
+    if (text != 0) {
+        *text = 0;
+    }
+    if (length != 0) {
+        *length = 0;
+    }
+    if (provider == 0 || a11y_uia_text_query_fn == 0) {
+        return 0;
+    }
+    utf8 = (char *)malloc(A11Y_UIA_TEXT_BYTES);
+    if (utf8 == 0) {
+        return 0;
+    }
+    frame[0] = provider->session;
+    frame[1] = provider->provider;
+    frame[2] = provider->object_token;
+    frame[3] = 0;
+    frame[4] = 0;
+    frame[5] = 0;
+    if (a11y_uia_text_query_fn(frame, utf8, A11Y_UIA_TEXT_BYTES, &used, &caret_code,
+                               &first_code, &last_code, provider->callback_context) != 1
+        || used > A11Y_UIA_TEXT_BYTES) {
+        free(utf8);
+        return 0;
+    }
+    units = used == 0 ? 0 : MultiByteToWideChar(CP_UTF8, 0, utf8, (int)used, 0, 0);
+    if (units < 0) {
+        units = 0;
+    }
+    if (length != 0) {
+        *length = units;
+    }
+    if (caret != 0) {
+        *caret = (caret_code == 0u || caret_code - 1u > (uint32_t)units) ? -1 : (int)(caret_code - 1u);
+    }
+    if (first != 0) {
+        *first = first_code > (uint32_t)units ? units : (int)first_code;
+    }
+    if (last != 0) {
+        *last = last_code > (uint32_t)units ? units : (int)last_code;
+        if (first != 0 && *last < *first) {
+            *last = *first;
+        }
+    }
+    if (text != 0) {
+        wide = (WCHAR *)calloc((size_t)units + 1u, sizeof(WCHAR));
+        if (wide == 0) {
+            free(utf8);
+            return 0;
+        }
+        if (units > 0) {
+            MultiByteToWideChar(CP_UTF8, 0, utf8, (int)used, wide, units);
+        }
+        *text = wide;
+    }
+    free(utf8);
+    return 1;
+}
+
+static int a11y_uia_text_is_space(WCHAR item) {
+    return item == L' ' || item == L'\t' || item == L'\n' || item == L'\r'
+        || item == 0x00A0 || item == 0x2028 || item == 0x2029;
+}
+
+/* Whether a unit of text starts at Offset; the start and the end always
+   count. A character does not start inside a surrogate pair, a word starts
+   after blanks, a line or paragraph after a line break; a node's text has
+   one format and is one page. */
+static int a11y_uia_text_is_boundary(const WCHAR *text, int length, int offset,
+                                     enum TextUnit unit) {
+    if (offset <= 0 || offset >= length) {
+        return 1;
+    }
+    switch (unit) {
+        case TextUnit_Character:
+            return !(text[offset] >= 0xDC00 && text[offset] <= 0xDFFF
+                     && text[offset - 1] >= 0xD800 && text[offset - 1] <= 0xDBFF);
+        case TextUnit_Word:
+            return a11y_uia_text_is_space(text[offset - 1]) && !a11y_uia_text_is_space(text[offset]);
+        case TextUnit_Line:
+        case TextUnit_Paragraph:
+            return text[offset - 1] == L'\n' || text[offset - 1] == 0x2028 || text[offset - 1] == 0x2029;
+        default:
+            return 0;
+    }
+}
+
+static int a11y_uia_text_next(const WCHAR *text, int length, int offset, enum TextUnit unit) {
+    int next = offset + 1;
+    if (offset >= length) {
+        return length;
+    }
+    while (next < length && !a11y_uia_text_is_boundary(text, length, next, unit)) {
+        ++next;
+    }
+    return next;
+}
+
+static int a11y_uia_text_previous(const WCHAR *text, int length, int offset, enum TextUnit unit) {
+    int previous = offset - 1;
+    if (offset <= 0) {
+        return 0;
+    }
+    while (previous > 0 && !a11y_uia_text_is_boundary(text, length, previous, unit)) {
+        --previous;
+    }
+    return previous;
+}
+
+static HRESULT a11y_uia_text_range_new(struct a11y_uia_callback_provider *provider,
+                                       int start, int end,
+                                       ITextRangeProvider **result) {
+    struct a11y_uia_text_range *range;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    range = (struct a11y_uia_text_range *)calloc(1, sizeof(*range));
+    if (range == 0) {
+        return E_OUTOFMEMORY;
+    }
+    range->lpVtbl = &a11y_uia_text_range_vtbl;
+    range->refs = 1;
+    range->provider = provider;
+    range->start = start;
+    range->end = end < start ? start : end;
+    a11y_uia_callback_provider_add_ref((IRawElementProviderSimple *)provider);
+    *result = (ITextRangeProvider *)range;
+    return S_OK;
+}
+
+/* A one-element array of Range, which the array then holds. */
+static HRESULT a11y_uia_text_array_of(ITextRangeProvider *range, SAFEARRAY **result) {
+    SAFEARRAY *array;
+    LONG index = 0;
+    HRESULT hr;
+    *result = 0;
+    array = SafeArrayCreateVector(VT_UNKNOWN, 0, range != 0 ? 1 : 0);
+    if (array == 0) {
+        if (range != 0) {
+            ITextRangeProvider_Release(range);
+        }
+        return E_OUTOFMEMORY;
+    }
+    if (range != 0) {
+        hr = SafeArrayPutElement(array, &index, (IUnknown *)range);
+        ITextRangeProvider_Release(range);
+        if (FAILED(hr)) {
+            SafeArrayDestroy(array);
+            return hr;
+        }
+    }
+    *result = array;
+    return S_OK;
+}
+
+/* --- ITextProvider ------------------------------------------------------ */
+
+static HRESULT a11y_uia_text_pattern_create(
+    struct a11y_uia_callback_provider *provider, IUnknown **result) {
+    struct a11y_uia_text_pattern *pattern =
+        (struct a11y_uia_text_pattern *)calloc(1, sizeof(*pattern));
+    if (pattern == 0) {
+        return E_OUTOFMEMORY;
+    }
+    pattern->lpVtbl = &a11y_uia_text_pattern_vtbl;
+    pattern->refs = 1;
+    pattern->provider = provider;
+    a11y_uia_callback_provider_add_ref((IRawElementProviderSimple *)provider);
+    *result = (IUnknown *)pattern;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_pattern_query_interface(
+    ITextProvider *self, REFIID iid, void **object) {
+    if (object == 0) {
+        return E_INVALIDARG;
+    }
+    *object = 0;
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_ITextProvider)) {
+        *object = self;
+        ITextProvider_AddRef(self);
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE a11y_uia_text_pattern_add_ref(ITextProvider *self) {
+    return (ULONG)InterlockedIncrement(&((struct a11y_uia_text_pattern *)self)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE a11y_uia_text_pattern_release(ITextProvider *self) {
+    struct a11y_uia_text_pattern *pattern = (struct a11y_uia_text_pattern *)self;
+    LONG refs = InterlockedDecrement(&pattern->refs);
+    if (refs == 0) {
+        a11y_uia_callback_provider_release((IRawElementProviderSimple *)pattern->provider);
+        free(pattern);
+    }
+    return (ULONG)refs;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_pattern_get_selection(
+    ITextProvider *self, SAFEARRAY **result) {
+    struct a11y_uia_text_pattern *pattern = (struct a11y_uia_text_pattern *)self;
+    ITextRangeProvider *range = 0;
+    int caret = -1, first = 0, last = 0;
+    HRESULT hr;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    if (!a11y_uia_text_fetch(pattern->provider, 0, 0, &caret, &first, &last)) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (last > first) {
+        hr = a11y_uia_text_range_new(pattern->provider, first, last, &range);
+    } else if (caret >= 0) {
+        hr = a11y_uia_text_range_new(pattern->provider, caret, caret, &range);
+    } else {
+        hr = S_OK;
+    }
+    if (FAILED(hr)) {
+        return hr;
+    }
+    return a11y_uia_text_array_of(range, result);
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_pattern_get_visible_ranges(
+    ITextProvider *self, SAFEARRAY **result) {
+    struct a11y_uia_text_pattern *pattern = (struct a11y_uia_text_pattern *)self;
+    ITextRangeProvider *range = 0;
+    int length = 0;
+    HRESULT hr;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    if (!a11y_uia_text_fetch(pattern->provider, 0, &length, 0, 0, 0)) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    hr = a11y_uia_text_range_new(pattern->provider, 0, length, &range);
+    if (FAILED(hr)) {
+        return hr;
+    }
+    return a11y_uia_text_array_of(range, result);
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_pattern_range_from_child(
+    ITextProvider *self, IRawElementProviderSimple *child, ITextRangeProvider **result) {
+    (void)self;
+    (void)child;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    /* A node's text has no elements inside it. */
+    return E_INVALIDARG;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_pattern_range_from_point(
+    ITextProvider *self, struct UiaPoint point, ITextRangeProvider **result) {
+    struct a11y_uia_text_pattern *pattern = (struct a11y_uia_text_pattern *)self;
+    (void)point;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    return a11y_uia_text_range_new(pattern->provider, 0, 0, result);
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_pattern_get_document_range(
+    ITextProvider *self, ITextRangeProvider **result) {
+    struct a11y_uia_text_pattern *pattern = (struct a11y_uia_text_pattern *)self;
+    int length = 0;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    if (!a11y_uia_text_fetch(pattern->provider, 0, &length, 0, 0, 0)) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    return a11y_uia_text_range_new(pattern->provider, 0, length, result);
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_pattern_get_supported_text_selection(
+    ITextProvider *self, enum SupportedTextSelection *result) {
+    (void)self;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = SupportedTextSelection_Single;
+    return S_OK;
+}
+
+static const ITextProviderVtbl a11y_uia_text_pattern_vtbl = {
+    a11y_uia_text_pattern_query_interface,
+    a11y_uia_text_pattern_add_ref,
+    a11y_uia_text_pattern_release,
+    a11y_uia_text_pattern_get_selection,
+    a11y_uia_text_pattern_get_visible_ranges,
+    a11y_uia_text_pattern_range_from_child,
+    a11y_uia_text_pattern_range_from_point,
+    a11y_uia_text_pattern_get_document_range,
+    a11y_uia_text_pattern_get_supported_text_selection
+};
+
+/* --- ITextRangeProvider ------------------------------------------------- */
+
+static struct a11y_uia_text_range *a11y_uia_text_range_of(ITextRangeProvider *range) {
+    return (range != 0 && range->lpVtbl == &a11y_uia_text_range_vtbl)
+        ? (struct a11y_uia_text_range *)range : 0;
+}
+
+/* Range's endpoints, cut to the text as it is now. */
+static void a11y_uia_text_range_clamp(struct a11y_uia_text_range *range, int length) {
+    if (range->start > length) {
+        range->start = length;
+    }
+    if (range->end > length) {
+        range->end = length;
+    }
+    if (range->start < 0) {
+        range->start = 0;
+    }
+    if (range->end < range->start) {
+        range->end = range->start;
+    }
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_query_interface(
+    ITextRangeProvider *self, REFIID iid, void **object) {
+    if (object == 0) {
+        return E_INVALIDARG;
+    }
+    *object = 0;
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_ITextRangeProvider)) {
+        *object = self;
+        ITextRangeProvider_AddRef(self);
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE a11y_uia_text_range_add_ref(ITextRangeProvider *self) {
+    return (ULONG)InterlockedIncrement(&((struct a11y_uia_text_range *)self)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE a11y_uia_text_range_release(ITextRangeProvider *self) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    LONG refs = InterlockedDecrement(&range->refs);
+    if (refs == 0) {
+        a11y_uia_callback_provider_release((IRawElementProviderSimple *)range->provider);
+        free(range);
+    }
+    return (ULONG)refs;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_clone(
+    ITextRangeProvider *self, ITextRangeProvider **result) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    return a11y_uia_text_range_new(range->provider, range->start, range->end, result);
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_compare(
+    ITextRangeProvider *self, ITextRangeProvider *other, BOOL *result) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    struct a11y_uia_text_range *target = a11y_uia_text_range_of(other);
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = target != 0 && target->provider == range->provider
+        && target->start == range->start && target->end == range->end;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_compare_endpoints(
+    ITextRangeProvider *self, enum TextPatternRangeEndpoint endpoint,
+    ITextRangeProvider *other, enum TextPatternRangeEndpoint other_endpoint, int *result) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    struct a11y_uia_text_range *target = a11y_uia_text_range_of(other);
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    if (target == 0 || target->provider != range->provider) {
+        return E_INVALIDARG;
+    }
+    *result = (endpoint == TextPatternRangeEndpoint_Start ? range->start : range->end)
+        - (other_endpoint == TextPatternRangeEndpoint_Start ? target->start : target->end);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_expand_to_enclosing_unit(
+    ITextRangeProvider *self, enum TextUnit unit) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    WCHAR *text = 0;
+    int length = 0;
+    if (!a11y_uia_text_fetch(range->provider, &text, &length, 0, 0, 0)) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    a11y_uia_text_range_clamp(range, length);
+    if (unit == TextUnit_Format || unit == TextUnit_Page || unit == TextUnit_Document) {
+        range->start = 0;
+        range->end = length;
+    } else {
+        if (!a11y_uia_text_is_boundary(text, length, range->start, unit)) {
+            range->start = a11y_uia_text_previous(text, length, range->start, unit);
+        }
+        if (range->start == length && length > 0) {
+            range->start = a11y_uia_text_previous(text, length, length, unit);
+        }
+        range->end = a11y_uia_text_next(text, length, range->start, unit);
+    }
+    free(text);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_find_attribute(
+    ITextRangeProvider *self, TEXTATTRIBUTEID attribute, VARIANT value, BOOL backward,
+    ITextRangeProvider **result) {
+    (void)self;
+    (void)attribute;
+    (void)value;
+    (void)backward;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_find_text(
+    ITextRangeProvider *self, BSTR wanted, BOOL backward, BOOL ignore_case,
+    ITextRangeProvider **result) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    WCHAR *text = 0;
+    int length = 0, size, at, index, found = -1;
+    if (result == 0 || wanted == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    if (!a11y_uia_text_fetch(range->provider, &text, &length, 0, 0, 0)) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    a11y_uia_text_range_clamp(range, length);
+    size = (int)SysStringLen(wanted);
+    for (at = backward ? range->end - size : range->start;
+         size > 0 && at >= range->start && at + size <= range->end;
+         at += backward ? -1 : 1) {
+        for (index = 0; index < size; ++index) {
+            WCHAR a = text[at + index], b = wanted[index];
+            if (ignore_case) {
+                a = (WCHAR)towlower(a);
+                b = (WCHAR)towlower(b);
+            }
+            if (a != b) {
+                break;
+            }
+        }
+        if (index == size) {
+            found = at;
+            break;
+        }
+    }
+    free(text);
+    return found < 0 ? S_OK : a11y_uia_text_range_new(range->provider, found, found + size, result);
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_get_attribute_value(
+    ITextRangeProvider *self, TEXTATTRIBUTEID attribute, VARIANT *result) {
+    IUnknown *not_supported = 0;
+    HRESULT hr;
+    (void)self;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    VariantInit(result);
+    if (attribute == UIA_IsReadOnlyAttributeId) {
+        V_VT(result) = VT_BOOL;
+        V_BOOL(result) = VARIANT_TRUE;
+        return S_OK;
+    }
+    hr = UiaGetReservedNotSupportedValue(&not_supported);
+    if (FAILED(hr)) {
+        return hr;
+    }
+    V_VT(result) = VT_UNKNOWN;
+    V_UNKNOWN(result) = not_supported;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_get_bounding_rectangles(
+    ITextRangeProvider *self, SAFEARRAY **result) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    struct UiaRect bounds;
+    SAFEARRAY *array;
+    double *items;
+    HRESULT hr;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    memset(&bounds, 0, sizeof(bounds));
+    /* Every run lies within the node: its own rectangle stands for them. */
+    hr = range->provider->fragment_iface != 0
+        ? IRawElementProviderFragment_get_BoundingRectangle(
+              (IRawElementProviderFragment *)range->provider->fragment_iface, &bounds)
+        : E_FAIL;
+    array = SafeArrayCreateVector(VT_R8, 0, SUCCEEDED(hr) ? 4 : 0);
+    if (array == 0) {
+        return E_OUTOFMEMORY;
+    }
+    if (SUCCEEDED(hr) && SUCCEEDED(SafeArrayAccessData(array, (void **)&items))) {
+        items[0] = bounds.left;
+        items[1] = bounds.top;
+        items[2] = bounds.width;
+        items[3] = bounds.height;
+        SafeArrayUnaccessData(array);
+    }
+    *result = array;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_get_enclosing_element(
+    ITextRangeProvider *self, IRawElementProviderSimple **result) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = (IRawElementProviderSimple *)range->provider;
+    a11y_uia_callback_provider_add_ref(*result);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_get_text(
+    ITextRangeProvider *self, int max_length, BSTR *result) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    WCHAR *text = 0;
+    int length = 0, size;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    if (!a11y_uia_text_fetch(range->provider, &text, &length, 0, 0, 0)) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    a11y_uia_text_range_clamp(range, length);
+    size = range->end - range->start;
+    if (max_length >= 0 && size > max_length) {
+        size = max_length;
+    }
+    *result = SysAllocStringLen(text + range->start, (UINT)size);
+    free(text);
+    return *result != 0 ? S_OK : E_OUTOFMEMORY;
+}
+
+/* Offset moved Count units on (back, when negative), stopping at either
+   end; Moved is how many it went. */
+static int a11y_uia_text_step(const WCHAR *text, int length, int offset, enum TextUnit unit,
+                              int count, int *moved) {
+    *moved = 0;
+    if (unit == TextUnit_Format || unit == TextUnit_Page || unit == TextUnit_Document) {
+        if (count > 0 && offset < length) {
+            *moved = 1;
+            return length;
+        }
+        if (count < 0 && offset > 0) {
+            *moved = -1;
+            return 0;
+        }
+        return offset;
+    }
+    while (count > 0 && offset < length) {
+        offset = a11y_uia_text_next(text, length, offset, unit);
+        --count;
+        ++*moved;
+    }
+    while (count < 0 && offset > 0) {
+        offset = a11y_uia_text_previous(text, length, offset, unit);
+        ++count;
+        --*moved;
+    }
+    return offset;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_move(
+    ITextRangeProvider *self, enum TextUnit unit, int count, int *result) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    WCHAR *text = 0;
+    int length = 0, degenerate, offset, moved = 0;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    if (!a11y_uia_text_fetch(range->provider, &text, &length, 0, 0, 0)) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    a11y_uia_text_range_clamp(range, length);
+    degenerate = range->start == range->end;
+    offset = range->start;
+    if (!degenerate && !a11y_uia_text_is_boundary(text, length, offset, unit)) {
+        offset = a11y_uia_text_previous(text, length, offset, unit);
+    }
+    if (count != 0) {
+        offset = a11y_uia_text_step(text, length, offset, unit, count, &moved);
+        /* A whole unit cannot start at the end. */
+        if (!degenerate && offset == length && length > 0 && moved > 0) {
+            offset = a11y_uia_text_previous(text, length, length, unit);
+            --moved;
+        }
+    }
+    range->start = offset;
+    range->end = degenerate ? offset
+        : (unit == TextUnit_Format || unit == TextUnit_Page || unit == TextUnit_Document)
+              ? length : a11y_uia_text_next(text, length, offset, unit);
+    *result = moved;
+    free(text);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_move_endpoint_by_unit(
+    ITextRangeProvider *self, enum TextPatternRangeEndpoint endpoint, enum TextUnit unit,
+    int count, int *result) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    WCHAR *text = 0;
+    int length = 0, offset, moved = 0;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    *result = 0;
+    if (!a11y_uia_text_fetch(range->provider, &text, &length, 0, 0, 0)) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    a11y_uia_text_range_clamp(range, length);
+    offset = endpoint == TextPatternRangeEndpoint_Start ? range->start : range->end;
+    offset = a11y_uia_text_step(text, length, offset, unit, count, &moved);
+    if (endpoint == TextPatternRangeEndpoint_Start) {
+        range->start = offset;
+        if (range->end < offset) {
+            range->end = offset;
+        }
+    } else {
+        range->end = offset;
+        if (range->start > offset) {
+            range->start = offset;
+        }
+    }
+    *result = moved;
+    free(text);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_move_endpoint_by_range(
+    ITextRangeProvider *self, enum TextPatternRangeEndpoint endpoint,
+    ITextRangeProvider *other, enum TextPatternRangeEndpoint other_endpoint) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    struct a11y_uia_text_range *target = a11y_uia_text_range_of(other);
+    int offset;
+    if (target == 0 || target->provider != range->provider) {
+        return E_INVALIDARG;
+    }
+    offset = other_endpoint == TextPatternRangeEndpoint_Start ? target->start : target->end;
+    if (endpoint == TextPatternRangeEndpoint_Start) {
+        range->start = offset;
+        if (range->end < offset) {
+            range->end = offset;
+        }
+    } else {
+        range->end = offset;
+        if (range->start > offset) {
+            range->start = offset;
+        }
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_select(ITextRangeProvider *self) {
+    struct a11y_uia_text_range *range = (struct a11y_uia_text_range *)self;
+    uint64_t frame[6];
+    if (a11y_uia_select_text_fn == 0 || range->start < 0 || range->end < range->start) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    frame[0] = range->provider->session;
+    frame[1] = range->provider->provider;
+    frame[2] = range->provider->object_token;
+    frame[3] = 0;
+    frame[4] = 0;
+    frame[5] = 0;
+    return a11y_uia_select_text_fn(frame, (uint32_t)range->start, (uint32_t)range->end,
+                                   range->provider->callback_context) == 1
+        ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_add_to_selection(ITextRangeProvider *self) {
+    (void)self;
+    return UIA_E_INVALIDOPERATION;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_remove_from_selection(ITextRangeProvider *self) {
+    (void)self;
+    return UIA_E_INVALIDOPERATION;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_scroll_into_view(
+    ITextRangeProvider *self, BOOL align_to_top) {
+    (void)self;
+    (void)align_to_top;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_get_children(
+    ITextRangeProvider *self, SAFEARRAY **result) {
+    (void)self;
+    if (result == 0) {
+        return E_INVALIDARG;
+    }
+    return a11y_uia_text_array_of(0, result);
+}
+
+static const ITextRangeProviderVtbl a11y_uia_text_range_vtbl = {
+    a11y_uia_text_range_query_interface,
+    a11y_uia_text_range_add_ref,
+    a11y_uia_text_range_release,
+    a11y_uia_text_range_clone,
+    a11y_uia_text_range_compare,
+    a11y_uia_text_range_compare_endpoints,
+    a11y_uia_text_range_expand_to_enclosing_unit,
+    a11y_uia_text_range_find_attribute,
+    a11y_uia_text_range_find_text,
+    a11y_uia_text_range_get_attribute_value,
+    a11y_uia_text_range_get_bounding_rectangles,
+    a11y_uia_text_range_get_enclosing_element,
+    a11y_uia_text_range_get_text,
+    a11y_uia_text_range_move,
+    a11y_uia_text_range_move_endpoint_by_unit,
+    a11y_uia_text_range_move_endpoint_by_range,
+    a11y_uia_text_range_select,
+    a11y_uia_text_range_add_to_selection,
+    a11y_uia_text_range_remove_from_selection,
+    a11y_uia_text_range_scroll_into_view,
+    a11y_uia_text_range_get_children
+};
 #endif
 
 uint32_t a11y_uia_query_interface(a11y_uia_callback callback,

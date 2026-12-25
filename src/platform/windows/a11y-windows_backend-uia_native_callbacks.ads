@@ -156,6 +156,31 @@ package A11y.Windows_Backend.UIA_Native_Callbacks is
       return A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32
    with Convention => C;
 
+   --  A node's text, for TextPattern: see UIA_Native_Bridge.UIA_Text_Callback.
+   function Copy_Text_Callback
+     (Frame    :
+        access constant A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt64;
+      Buffer   : System.Address;
+      Capacity : A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32;
+      Used     : access A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32;
+      Caret    : access A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32;
+      First    : access A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32;
+      Last     : access A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32;
+      Context  : System.Address)
+      return A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32
+   with Convention => C;
+
+   --  A selection made in a node's text, handed to the application as a
+   --  caret or selection request in characters.
+   function Select_Text_Callback
+     (Frame   :
+        access constant A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt64;
+      First   : A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32;
+      Last    : A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32;
+      Context : System.Address)
+      return A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32
+   with Convention => C;
+
    --  The provider and COM object Node is reached through, exporting it on
    --  first use; zero when it cannot be.
    procedure Ensure_Export
