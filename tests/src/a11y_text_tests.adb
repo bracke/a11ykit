@@ -18,6 +18,7 @@ with A11y.Results;
 with A11y.Roles;
 with A11y.Semantic_Snapshots;
 with A11y.States;
+with A11y.Text_Lines;
 with A11y.UTF16_Text;
 
 with A11ykit;
@@ -30,6 +31,7 @@ package body A11y_Text_Tests is
    use Ada.Strings.Unbounded;
    use type A11y.Geometry.Coordinate;
    use type A11y.Geometry.Length;
+   use type A11y.Geometry.Rectangle;
    use type A11y.Linux.ATSPi_DBus_Boundary.DBus_Reply_Kind;
    use type A11y.Linux.ATSPi_Method_Router.Routed_Reply_Kind;
    use type A11y.Properties.Property_Status;
@@ -197,6 +199,33 @@ package body A11y_Text_Tests is
                 "a node without content offers no text");
          Check (Window.Role = A11y.Roles.Window and then Window.Heading_Level = 0,
                 "a node without details is as before");
+      end;
+
+      --  Lines are carried where they fit the text, and left out where not.
+      declare
+         Two : A11y.Text_Lines.Line_Vectors.Vector;
+      begin
+         Two.Append (A11y.Text_Lines.Line'(0, (Origin => (X => 0, Y => 0), Extent => (Width => 10, Height => 5))));
+         Two.Append (A11y.Text_Lines.Line'(4, (Origin => (X => 0, Y => 5), Extent => (Width => 10, Height => 5))));
+         Tree.Details (2).Lines := Two;
+         Snapshot := A11ykit.Compatibility.To_Semantic_Snapshot (Tree, Result);
+         Check (A11y.Results.Succeeded (Result)
+                and then Natural (A11y.Semantic_Snapshots.Metadata
+                  (Snapshot, A11ykit.Compatibility.Node_Id_For_Index (Tree, 2)).Lines.Length) = 2,
+                "a node's lines are carried");
+         Two (2).First := 6;
+         Tree.Details (2).Lines := Two;
+         Snapshot := A11ykit.Compatibility.To_Semantic_Snapshot (Tree, Result);
+         Check (A11y.Results.Succeeded (Result)
+                and then A11y.Semantic_Snapshots.Metadata
+                  (Snapshot, A11ykit.Compatibility.Node_Id_For_Index (Tree, 2)).Lines.Is_Empty,
+                "lines past the text are left out");
+         A11y.Semantic_Snapshots.Set_Lines (Snapshot, A11ykit.Compatibility.Node_Id_For_Index (Tree, 2), Two, Result);
+         Check (Result.Status = A11y.Results.Invalid_Range, "and refused when set");
+         Two (2).First := 4;
+         A11y.Semantic_Snapshots.Set_Lines (Snapshot, A11y.Node_Ids.No_Node, Two, Result);
+         Check (Result.Status = A11y.Results.Node_Unavailable, "a node not set has no lines");
+         Tree.Details (2).Lines.Clear;
       end;
 
       --  An exact role gets what its contract asks of a node: a document
@@ -422,6 +451,34 @@ package body A11y_Text_Tests is
                 and then Decoded.Call.Index = 0 and then Decoded.Call.Count = 0,
                 "a negative text offset decodes signed");
       end;
+      --  GetRangeExtents (0, 35, 1), as a screen reader sends it: three
+      --  integers come through framing and decoding whole.
+      declare
+         Call_Result : A11y.Results.Result;
+         Message : constant A11y.Linux.DBus_Messages.Outgoing_Message :=
+           A11y.Linux.DBus_Messages.Build_Method_Call_Point
+             (Object_Path    => To_Unbounded_String ("/org/a11y/atspi/accessible/1"),
+              Interface_Name => To_Unbounded_String
+                (A11y.Linux.ATSPi_Objects.Interface_Name (A11y.Linux.ATSPi_Objects.Text)),
+              Member_Name    => To_Unbounded_String ("GetRangeExtents"),
+              Argument       => (X => 0, Y => 35),
+              Serial         => 10,
+              Result         => Call_Result);
+         Envelope : constant A11y.Linux.DBus_Messages.Transport_Envelope :=
+           (A11y.Linux.DBus_Messages.Build_Transport_Envelope (Message, Call_Result)
+            with delta Body_Signature => To_Unbounded_String ("iiu"), Body_UInt32_Argument => 1);
+         Packet : constant A11y.Linux.DBus_Messages.Transport_Packet :=
+           A11y.Linux.DBus_Messages.Build_Transport_Packet (Envelope, Call_Result);
+         Framed : constant Boolean := A11y.Results.Succeeded (Call_Result);
+         Decoded : constant A11y.Linux.DBus_Messages.Incoming_Call :=
+           A11y.Linux.DBus_Messages.Decode_Incoming_Call
+             (A11y.Native_Identity.Create_Session, Packet.Bytes, Call_Result);
+      begin
+         Check (Framed and then A11y.Results.Succeeded (Call_Result)
+                and then Decoded.Call.Point.X = 0 and then Decoded.Call.Point.Y = 35
+                and then Decoded.Call.Index = 1,
+                "three integers decode: " & Call_Result.Status'Image);
+      end;
       Check (Signature (A11y.Linux.ATSPi_Method_Router.Text_Range) = "sii"
              and then Signature (A11y.Linux.ATSPi_Method_Router.Text_Int32) = "i"
              and then Signature (A11y.Linux.ATSPi_Method_Router.Text_Pair) = "ii"
@@ -558,9 +615,91 @@ package body A11y_Text_Tests is
       Check (A11y.UTF16_Text.UTF8_Prefix (Text, 0) = "", "nothing fits in nothing");
    end Test_UTF16;
 
+   --  A node's text in lines: "Hello " at (5, 7), "world. " at (5, 16),
+   --  "Bye" at (5, 25), each 40 wide and 9 high.
+   function Lined return A11y.Text_Lines.Line_Vectors.Vector is
+      Result : A11y.Text_Lines.Line_Vectors.Vector;
+   begin
+      Result.Append (A11y.Text_Lines.Line'(0, (Origin => (X => 5, Y => 7), Extent => (Width => 40, Height => 9))));
+      Result.Append (A11y.Text_Lines.Line'(6, (Origin => (X => 5, Y => 16), Extent => (Width => 30, Height => 9))));
+      Result.Append (A11y.Text_Lines.Line'(13, (Origin => (X => 5, Y => 25), Extent => (Width => 20, Height => 9))));
+      return Result;
+   end Lined;
+
+   procedure Test_Lines is
+      Lines : constant A11y.Text_Lines.Line_Vectors.Vector := Lined;
+      Whole : constant A11y.Geometry.Rectangle := (Origin => (X => 1, Y => 2), Extent => (Width => 3, Height => 4));
+      Box : A11y.Geometry.Rectangle;
+      First, Last : Natural;
+      Bad : A11y.Text_Lines.Line_Vectors.Vector := Lines;
+      Asked : A11y.Linux.ATSPi_Node_Text.Move;
+      Reply : A11y.Linux.ATSPi_Node_Text.Reply;
+      With_Lines : constant A11y.Semantic_Snapshots.Node_Metadata := (Meta with delta Lines => Lines);
+      function Ask (Method : String; A, B, C : Integer := 0) return A11y.Linux.ATSPi_Node_Text.Reply is
+        (A11y.Linux.ATSPi_Node_Text.Handle (Method, A, B, C, With_Lines, Asked));
+   begin
+      Check (A11y.Text_Lines.Valid (Lines, 16) and then A11y.Text_Lines.Valid (Bad, 13)
+             and then not A11y.Text_Lines.Valid (Bad, 12), "lines fit a text as long as their last start");
+      Bad (2).First := 0;
+      Check (not A11y.Text_Lines.Valid (Bad, 16), "each line starts after the one before");
+      Bad := Lines;
+      Bad (1).First := 1;
+      Check (not A11y.Text_Lines.Valid (Bad, 16), "the first line starts the text");
+      Bad.Clear;
+      for I in 0 .. A11y.Text_Lines.Max_Lines loop
+         Bad.Append (A11y.Text_Lines.Line'(First => I, others => <>));
+      end loop;
+      Check (not A11y.Text_Lines.Valid (Bad, 1_000), "at most Max_Lines lines");
+      Check (A11y.Text_Lines.Line_Of (Lines, 0) = 1 and then A11y.Text_Lines.Line_Of (Lines, 5) = 1
+             and then A11y.Text_Lines.Line_Of (Lines, 6) = 2 and then A11y.Text_Lines.Line_Of (Lines, 99) = 3,
+             "the line of an offset, the last past the end");
+      Check (A11y.Text_Lines.Line_Of (A11y.Text_Lines.Line_Vectors.Empty_Vector, 3) = 0, "no lines, no line");
+      A11y.Text_Lines.Run (Lines, 2, 16, First, Last);
+      Check (First = 6 and then Last = 13, "a line runs to the next");
+      A11y.Text_Lines.Run (Lines, 3, 16, First, Last);
+      Check (First = 13 and then Last = 16, "the last to the end");
+      A11y.Text_Lines.Run (Lines, 4, 16, First, Last);
+      Check (First = 16 and then Last = 16, "past the last, the end");
+      Box := A11y.Text_Lines.Extents (Lines, 7, 8, Whole);
+      Check (Box.Origin.Y = 16 and then Box.Extent.Width = 30 and then Box.Extent.Height = 9,
+             "a character's line");
+      Box := A11y.Text_Lines.Extents (Lines, 2, 14, Whole);
+      Check (Box.Origin.X = 5 and then Box.Origin.Y = 7 and then Box.Extent.Width = 40
+             and then Box.Extent.Height = 27, "a run over three lines, around them");
+      Box := A11y.Text_Lines.Extents (Lines, 6, 13, Whole);
+      Check (Box.Origin.Y = 16 and then Box.Extent.Height = 9, "a whole line, not the next");
+      Box := A11y.Text_Lines.Extents (Lines, 13, 13, Whole);
+      Check (Box.Origin.Y = 25, "an empty run, its line");
+      Check (A11y.Text_Lines.Extents (A11y.Text_Lines.Line_Vectors.Empty_Vector, 0, 3, Whole) = Whole,
+             "no lines, the whole");
+      Check (A11y.Text_Lines.Offset_At (Lines, 10, 20) = 6 and then A11y.Text_Lines.Offset_At (Lines, 40, 20) = -1
+             and then A11y.Text_Lines.Offset_At (Lines, 5, 34) = -1
+             and then A11y.Text_Lines.Offset_At (Lines, 5, 7) = 0, "the line at a point, none beside them");
+      Check (A11y.Text_Lines.Offset_At (Lines, 45, 10) = -1 and then A11y.Text_Lines.Offset_At (Lines, 44, 10) = 0
+             and then A11y.Text_Lines.Offset_At (Lines, 10, 6) = -1,
+             "none on a line's right edge or above the first");
+      --  Over AT-SPI.
+      Reply := Ask ("GetStringAtOffset", 7, 3);
+      Check (Reply.First = 6 and then Reply.Last = 13 and then Reply.Text = "world. ", "a line of the lines");
+      Reply := Ask ("GetTextAtOffset", 14, 5);
+      Check (Reply.First = 13 and then Reply.Last = 16, "by its boundary type");
+      Reply := Ask ("GetTextBeforeOffset", 14, 5);
+      Check (Reply.First = 6 and then Reply.Last = 13, "the line before");
+      Reply := Ask ("GetTextAfterOffset", 2, 5);
+      Check (Reply.First = 6 and then Reply.Last = 13, "the line after");
+      Reply := Ask ("GetStringAtOffset", 7, 1);
+      Check (Reply.First = 6 and then Reply.Last = 13, "words are words still");
+      Reply := Ask ("GetCharacterExtents", 14, 0);
+      Check (Reply.Bounds.Origin.Y = 25 and then Reply.Bounds.Extent.Width = 20, "a character's extents, its line's");
+      Reply := Ask ("GetRangeExtents", 8, 2, 0);
+      Check (Reply.Bounds.Origin.Y = 7 and then Reply.Bounds.Extent.Height = 18, "a run's, around its lines");
+      Check (Ask ("GetOffsetAtPoint", 10, 30, 0).First = 13, "the offset at a point, its line's start");
+   end Test_Lines;
+
    procedure Run is
    begin
       Test_UTF16;
+      Test_Lines;
       Test_Runs;
       Test_Methods;
       Test_Snapshot;

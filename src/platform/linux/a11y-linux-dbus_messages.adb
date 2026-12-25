@@ -1708,6 +1708,9 @@ package body A11y.Linux.DBus_Messages is
                elsif To_String (Envelope.Body_Signature) = "ii" then
                   Body_Text := 8;
                   Add_Checked (Estimated, 8, Result);
+               elsif To_String (Envelope.Body_Signature) = "iiu" then
+                  Body_Text := 12;
+                  Add_Checked (Estimated, 12, Result);
                elsif To_String (Envelope.Body_Signature) = "d" then
                   Body_Text := 8;
                   Add_Checked (Estimated, 8, Result);
@@ -1974,6 +1977,12 @@ package body A11y.Linux.DBus_Messages is
                     (Payload, Integer (Envelope.Body_Point_Argument.X));
                   Append_I32_LE
                     (Payload, Integer (Envelope.Body_Point_Argument.Y));
+               elsif To_String (Envelope.Body_Signature) = "iiu" then
+                  Append_I32_LE
+                    (Payload, Integer (Envelope.Body_Point_Argument.X));
+                  Append_I32_LE
+                    (Payload, Integer (Envelope.Body_Point_Argument.Y));
+                  Append_U32_LE (Payload, Envelope.Body_UInt32_Argument);
                elsif To_String (Envelope.Body_Signature) = "d" then
                   Append_Double (Payload, Envelope.Body_Float_Argument);
                else

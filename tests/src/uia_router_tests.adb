@@ -2,6 +2,7 @@ with Ada.Calendar;
 with A11ykit;
 with A11ykit.Tree;
 with A11ykit.UIA_Snapshots;
+with A11y.Text_Lines;
 with A11y.Native_Requests;
 with Ada.Command_Line;
 with Ada.Exceptions;
@@ -8974,6 +8975,10 @@ begin
       Used, Caret, First, Last : aliased Native.Native_UInt32 := 99;
       Code : Native.Native_UInt32;
       Asked : A11y.Native_Requests.Request;
+      --  Two lines: "aé😀" from (0, 10), "b" from (0, 20).
+      Two : A11y.Text_Lines.Line_Vectors.Vector;
+      Starts : array (0 .. 255) of aliased Native.Native_UInt32 := [others => 99];
+      Rects : array (0 .. 1023) of aliased Interfaces.C.double := [others => -1.0];
 
       procedure Point_At (Item : Natural) is
       begin
@@ -8989,6 +8994,8 @@ begin
            (Frame (0)'Access, Buffer'Address, Room, Used'Access, Caret'Access, First'Access, Last'Access,
             Context'Address));
    begin
+      Two.Append (A11y.Text_Lines.Line'(0, (Origin => (X => 0, Y => 10), Extent => (Width => 50, Height => 10))));
+      Two.Append (A11y.Text_Lines.Line'(3, (Origin => (X => 0, Y => 20), Extent => (Width => 8, Height => 10))));
       Tree.Nodes.Append
         (A11ykit.Tree.Node'(Node_Role => A11ykit.Role_Window, Bounds => (0, 0, 200, 100),
                             Name => To_Unbounded_String ("Book"), Description => Null_Unbounded_String,
@@ -9001,7 +9008,7 @@ begin
       Tree.Details.Append
         (A11ykit.Tree.Detail'(Has_Exact_Role => True, Exact_Role => A11y.Roles.Static_Text,
                               Has_Content => True, Content => To_Unbounded_String (Text),
-                              Selection_First => 1, Selection_Last => 3, others => <>));
+                              Selection_First => 1, Selection_Last => 3, Lines => Two, others => <>));
 
       Root := A11ykit.UIA_Snapshots.Root_Node (Tree, Result);
       A11ykit.UIA_Snapshots.Build_Snapshots (Tree, Root, Session, Bundle.all, Result);
@@ -9021,6 +9028,14 @@ begin
              "UIA TextPattern's selection is in UTF-16 code units:" & Caret'Image & First'Image & Last'Image);
       Code := Ask (Room => 4);
       Check (Code = 1 and then Used = 3, "UIA TextPattern's text is cut before a character that would not fit");
+      Code := Callbacks.Copy_Lines_Callback (Frame (0)'Access, Starts'Address, Rects'Address, 256, Context'Address);
+      Check (Code = 2 and then Starts (0) = 0 and then Starts (1) = 4,
+             "UIA TextPattern's lines start in UTF-16 code units:" & Code'Image & Starts (1)'Image);
+      Check (Rects (4) = 0.0 and then Rects (5) = 20.0 and then Rects (6) = 8.0 and then Rects (7) = 10.0,
+             "with their rectangles");
+      Starts := [others => 99];
+      Code := Callbacks.Copy_Lines_Callback (Frame (0)'Access, Starts'Address, Rects'Address, 1, Context'Address);
+      Check (Code = 1 and then Starts (1) = 99, "at most as many lines as there is room for");
 
       Code := Callbacks.Select_Text_Callback (Frame (0)'Access, 1, 4, Context'Address);
       Check (Code = 1 and then A11y.Native_Requests.Pop (Asked)
@@ -9034,6 +9049,8 @@ begin
 
       Point_At (1);
       Check (Ask = 0 and then Used = 0, "UIA TextPattern: a node without text has none");
+      Check (Callbacks.Copy_Lines_Callback (Frame (0)'Access, Starts'Address, Rects'Address, 256, Context'Address) = 0,
+             "nor lines");
       Check (Callbacks.Select_Text_Callback (Frame (0)'Access, 0, 1, Context'Address) = 0
              and then not A11y.Native_Requests.Pop (Asked),
              "UIA TextPattern: nothing is selected in a node without text");

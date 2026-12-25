@@ -1,3 +1,4 @@
+with A11y.Text_Lines;
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with System;
@@ -46,6 +47,9 @@ package A11y.Hosts is
       Selection_Last  : Natural := 0;
       Level       : Natural := 0;  --  A heading's level, 1 outermost; 0 for none.
       Value       : UString;       --  The value shown, as a setting's.
+      --  The lines the text is laid out in, in the coordinates of Bounds;
+      --  none: one line, drawn in Bounds.
+      Lines       : A11y.Text_Lines.Line_Vectors.Vector;
    end record;
 
    package Node_Vectors is new Ada.Containers.Vectors

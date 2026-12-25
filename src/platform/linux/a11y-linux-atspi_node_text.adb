@@ -3,6 +3,8 @@ with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Wide_Wide_Characters.Handling;
 
+with A11y.Text_Lines;
+
 package body A11y.Linux.ATSPi_Node_Text is
 
    package L renames Ada.Characters.Wide_Wide_Latin_1;
@@ -118,6 +120,16 @@ package body A11y.Linux.ATSPi_Node_Text is
             when 5 | 6 => 3,
             when others => 0);
 
+      --  The unit at Offset: a line of Meta's lines, where it has them.
+      procedure Unit_At (Offset : Natural; Granularity : Natural; First, Last : out Natural) is
+      begin
+         if Granularity = 3 and then not Meta.Lines.Is_Empty then
+            A11y.Text_Lines.Run (Meta.Lines, A11y.Text_Lines.Line_Of (Meta.Lines, Offset), N, First, Last);
+         else
+            Run_At (Text, Offset, Granularity, First, Last);
+         end if;
+      end Unit_At;
+
       First, Last : Natural;
    begin
       Asked := (others => <>);
@@ -141,7 +153,7 @@ package body A11y.Linux.ATSPi_Node_Text is
          if A < 0 or else A > N then
             return Run (0, 0);
          end if;
-         Run_At (Text, A, Natural'Max (B, 0), First, Last);
+         Unit_At (A, Natural'Max (B, 0), First, Last);
          return Run (First, Last);
       elsif Method = "GetTextAtOffset"
         or else Method = "GetTextBeforeOffset"
@@ -150,17 +162,17 @@ package body A11y.Linux.ATSPi_Node_Text is
          if A < 0 or else A > N then
             return Run (0, 0);
          end if;
-         Run_At (Text, A, Granularity_Of (B), First, Last);
+         Unit_At (A, Granularity_Of (B), First, Last);
          if Method = "GetTextBeforeOffset" then
             if First = 0 then
                return Run (0, 0);
             end if;
-            Run_At (Text, First - 1, Granularity_Of (B), First, Last);
+            Unit_At (First - 1, Granularity_Of (B), First, Last);
          elsif Method = "GetTextAfterOffset" then
             if Last >= N then
                return Run (N, N);
             end if;
-            Run_At (Text, Last, Granularity_Of (B), First, Last);
+            Unit_At (Last, Granularity_Of (B), First, Last);
          end if;
          return Run (First, Last);
       elsif Method = "GetNSelections" then
@@ -196,11 +208,23 @@ package body A11y.Linux.ATSPi_Node_Text is
          end if;
          Asked := (Kind => Move_Selection, First => 0, Last => 0);
          return (Kind => Boolean_Reply, Flag => True, others => <>);
-      elsif Method = "GetCharacterExtents" or else Method = "GetRangeExtents" then
-         --  The node's own rectangle: where its text is, if not which line.
-         return (Kind => Extents_Reply, Bounds => Meta.Bounds.Value, others => <>);
+      elsif Method = "GetCharacterExtents" then
+         --  The rectangle of the character's line; the node's, without lines.
+         return (Kind => Extents_Reply,
+                 Bounds => A11y.Text_Lines.Extents (Meta.Lines, Clamp (A), Clamp (A) + 1, Meta.Bounds.Value),
+                 others => <>);
+      elsif Method = "GetRangeExtents" then
+         return (Kind => Extents_Reply,
+                 Bounds => A11y.Text_Lines.Extents
+                   (Meta.Lines, Natural'Min (Clamp (A), Clamp (B)), Natural'Max (Clamp (A), Clamp (B)),
+                    Meta.Bounds.Value),
+                 others => <>);
       elsif Method = "GetOffsetAtPoint" then
-         return (Kind => Int_Reply, First => -1, others => <>);
+         --  The start of the line there.
+         return (Kind => Int_Reply,
+                 First => A11y.Text_Lines.Offset_At
+                   (Meta.Lines, A11y.Geometry.Coordinate (A), A11y.Geometry.Coordinate (B)),
+                 others => <>);
       else
          return (Kind => Unsupported, others => <>);
       end if;

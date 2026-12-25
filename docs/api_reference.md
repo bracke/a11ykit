@@ -66,6 +66,13 @@ text is UI Automation's TextPattern, and on macOS NSAccessibility's text
 attributes; both count it in UTF-16 code units, and a selection made there
 comes to `Next_Text_Request` in characters, as on Linux.
 
+A node's `Lines` (`A11y.Text_Lines`) say how its text is laid out: each
+line's first character and the rectangle it is drawn in, in the node's
+coordinates. With them a screen reader reads by the lines the application
+drew and is shown where each run is, on all three hosts; lines that do not
+fit the text (not starting at 0, not increasing, past its end, or more than
+`Max_Lines`) are left out, and the text is one line in the node's rectangle.
+
 ## Backend Packages
 
 `A11y.Backends`, `A11y.Backends.Default`, `A11y.Backends.Selection`,

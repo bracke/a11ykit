@@ -1,3 +1,4 @@
+with A11y.Text_Lines;
 with Ada.Containers.Vectors;
 with Ada.Strings.Wide_Wide_Unbounded;
 
@@ -41,6 +42,9 @@ package A11y.Semantic_Snapshots is
       Caret        : Integer := -1;
       Selection_First : Natural := 0;
       Selection_Last  : Natural := 0;
+      --  The lines the content is laid out in, in the coordinates of Bounds;
+      --  none: one line, drawn in Bounds.
+      Lines        : A11y.Text_Lines.Line_Vectors.Vector;
    end record;
 
    type Node_Metadata_Entry is record
@@ -158,6 +162,19 @@ package A11y.Semantic_Snapshots is
       Selection_First : Natural;
       Selection_Last  : Natural;
       Result          : out A11y.Results.Result);
+
+   --  Give Node, already set and with content, the lines it is laid out in.
+   --
+   --  @param Snapshot The snapshot.
+   --  @param Node The node.
+   --  @param Lines Its lines, A11y.Text_Lines.Valid for its content.
+   --  @param Result Invalid_Range for lines not valid for its content,
+   --  Node_Unavailable for a node not set.
+   procedure Set_Lines
+     (Snapshot : in out Semantic_Snapshot;
+      Node     : A11y.Node_Ids.Node_Id;
+      Lines    : A11y.Text_Lines.Line_Vectors.Vector;
+      Result   : out A11y.Results.Result);
 
    --  Give Node, already set, a heading level (0: none).
    --

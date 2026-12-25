@@ -492,9 +492,13 @@ asks of Ada through the callback `a11y_uia_set_text_callbacks` installs: the
 text in UTF-8, its caret and its selection in UTF-16 code units. A range
 moves and expands by character (never inside a surrogate pair), word (after
 blanks), line and paragraph (after a line break); format, page and document
-are the whole text. `GetText`, `FindText`, `Compare`, `CompareEndpoints`,
-`MoveEndpointByRange` and `GetEnclosingElement` work on that text, and every
-range's rectangle is the node's own. `GetSelection` answers the selection, or
+are the whole text. A node with lines (`A11y.Text_Lines`) moves by line
+between their starts instead, which the bridge asks of Ada through the
+callback `a11y_uia_set_lines_callback` installs, in UTF-16 code units, with
+each line's rectangle. `GetText`, `FindText`, `Compare`, `CompareEndpoints`,
+`MoveEndpointByRange` and `GetEnclosingElement` work on that text.
+`GetBoundingRectangles` answers the rectangle of each line a range covers, or
+the node's own for a node without lines. `GetSelection` answers the selection, or
 the caret when nothing is selected. `Select` hands the run to Ada, which
 queues a caret or selection request, in characters, for `Next_Text_Request`;
 `AddToSelection` and `RemoveFromSelection` are refused, since a node has one

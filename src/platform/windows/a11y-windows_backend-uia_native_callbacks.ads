@@ -170,6 +170,17 @@ package A11y.Windows_Backend.UIA_Native_Callbacks is
       return A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32
    with Convention => C;
 
+   --  A node's lines, for TextPattern: see UIA_Native_Bridge.UIA_Lines_Callback.
+   function Copy_Lines_Callback
+     (Frame    :
+        access constant A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt64;
+      Starts   : System.Address;
+      Rects    : System.Address;
+      Capacity : A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32;
+      Context  : System.Address)
+      return A11y.Windows_Backend.UIA_Native_Bridge.Native_UInt32
+   with Convention => C;
+
    --  A selection made in a node's text, handed to the application as a
    --  caret or selection request in characters.
    function Select_Text_Callback

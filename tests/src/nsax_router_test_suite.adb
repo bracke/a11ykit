@@ -9,6 +9,7 @@ with A11ykit;
 with A11ykit.MacOS_Snapshots;
 with A11ykit.Tree;
 
+with A11y.Text_Lines;
 with A11y.Actions;
 with A11y.Capabilities;
 with A11y.Diagnostics;
@@ -8504,7 +8505,18 @@ begin
       function Set (Element : Native.Native_UInt64; Selector, Offset : Native.Native_UInt32) return Boolean is
         (Callbacks.Dispatch_Selector_Callback (Session_Code, Element, Selector, Offset, Context'Address)
          /= Native.Native_Status (0));
+
+      function Lines_Of (Element : Native.Native_UInt64; Room : Natural := 128) return Boolean is
+        (Callbacks.Copy_Value_Callback
+           (Session_Code, Element, 16, 0, Value_Kind'Access, Items'Address, Native.Native_UInt64 (Room),
+            Item_Count'Access, UTF8'Address, Native.Native_UInt64 (UTF8'Length), UTF8_Used'Access,
+            Context'Address) /= Native.Native_Status (0));
+
+      --  Two lines: "aé😀" from (0, 10), "b" from (3, 20).
+      Two : A11y.Text_Lines.Line_Vectors.Vector;
    begin
+      Two.Append (A11y.Text_Lines.Line'(0, (Origin => (X => 0, Y => 10), Extent => (Width => 50, Height => 10))));
+      Two.Append (A11y.Text_Lines.Line'(3, (Origin => (X => 3, Y => 20), Extent => (Width => 8, Height => 10))));
       Tree.Nodes.Append
         (A11ykit.Tree.Node'(Node_Role => A11ykit.Role_Window, Bounds => (0, 0, 200, 100),
                             Name => To_Unbounded_String ("Book"), Description => Null_Unbounded_String,
@@ -8517,7 +8529,8 @@ begin
       Tree.Details.Append
         (A11ykit.Tree.Detail'(Has_Exact_Role => True, Exact_Role => A11y.Roles.Static_Text,
                               Has_Content => True, Content => To_Unbounded_String (Text),
-                              Caret => 2, Selection_First => 1, Selection_Last => 3, others => <>));
+                              Caret => 2, Selection_First => 1, Selection_Last => 3, Lines => Two,
+                              others => <>));
       Root := A11ykit.MacOS_Snapshots.Root_Node (Tree, Result);
       A11ykit.MacOS_Snapshots.Build_Snapshots (Tree, Root, Session, Bundle.all, Result);
       Check (A11y.Results.Succeeded (Result), "macOS snapshot builds for a node with text: " & Result.Status'Image);
@@ -8543,6 +8556,14 @@ begin
              & Items (0)'Image & Items (1)'Image & Items (2)'Image);
       Check (not Text_State (Native.Native_UInt64 (A11y.Node_Ids.To_Natural (Root))),
              "macOS: a node without text has none");
+      Check (Lines_Of (Objects (0)) and then Value_Kind = 9 and then Item_Count = 11 and then Items (0) = 2,
+             "macOS: a node's lines are read:" & Value_Kind'Image & Item_Count'Image & Items (0)'Image);
+      Check (Items (1) = 0 and then Items (6) = 4 and then Items (7) = 3 and then Items (8) = 20
+             and then Items (9) = 8 and then Items (10) = 10,
+             "macOS: each line's start in UTF-16 code units, and its rectangle");
+      Check (not Lines_Of (Objects (0), Room => 10), "macOS: lines that do not fit are not read");
+      Check (not Lines_Of (Native.Native_UInt64 (A11y.Node_Ids.To_Natural (Root))),
+             "macOS: a node without text has no lines");
 
       Check (Set (Objects (0), 14, 1) and then Set (Objects (0), 15, 4)
              and then A11y.Native_Requests.Pop (Asked)

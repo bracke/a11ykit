@@ -413,7 +413,13 @@ An element whose node has text adds `AXValue` (the text),
 `AXRangeForLine`, `AXRangeForIndex`, `AXStyleRangeForIndex`, `AXBoundsForRange`
 and `AXRangeForPosition`. The bridge asks Ada for the text through selector 13
 of the value callback: the text in UTF-8, with the caret and selection in
-UTF-16 code units. Lines are the runs between line breaks, and every range's
+UTF-16 code units. A node with lines (`A11y.Text_Lines`) gives them through
+selector 16: how many, then each line's first UTF-16 code unit and its
+rectangle in window pixels, which the bridge turns into screen frames.
+`AXLineForIndex`, `AXRangeForLine` and `AXInsertionPointLineNumber` use those
+lines, `AXBoundsForRange` is the union of the frames of the lines a range
+covers, and `AXRangeForPosition` is the start of the line at the point.
+Without lines, lines are the runs between line breaks, and every range's
 bounds are the element's own frame. Setting `AXSelectedTextRange` sends its
 start (selector 14) and then its end (selector 15); Ada queues a caret or
 selection request, in characters, for `Next_Text_Request`. A text over 64 KiB

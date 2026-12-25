@@ -16,6 +16,7 @@ with A11y.Native_Requests;
 with A11y.Node_Ids;
 with A11y.Relations;
 with A11y.Semantic_Snapshots;
+with A11y.Text_Lines;
 with A11y.UTF16_Text;
 
 package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
@@ -38,6 +39,9 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
    --  A node's text: UTF-8, with the caret plus one (0: none) and the
    --  selected run, in UTF-16 code units, as three items.
    Native_Value_Text : constant Native.Native_UInt32 := 8;
+   --  A node's lines: how many, then for each its first UTF-16 code unit and
+   --  its left, top, width and height in the node's coordinates.
+   Native_Value_Lines : constant Native.Native_UInt32 := 9;
 
    --  What the bridge asks of a node's text, outside the router: its text,
    --  and a selection a screen reader sets, first where it starts and then
@@ -45,8 +49,9 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
    Text_State_Selector   : constant Native.Native_UInt32 := 13;
    Select_First_Selector : constant Native.Native_UInt32 := 14;
    Select_Last_Selector  : constant Native.Native_UInt32 := 15;
+   Lines_Selector        : constant Native.Native_UInt32 := 16;
 
-   Max_Item_Copy : constant Natural := 128;
+   Max_Item_Copy : constant Natural := 1 + 5 * A11y.Text_Lines.Max_Lines;
    Max_UTF8_Copy : constant Natural := 65_536;
    Max_Object_Copy : constant Natural := 128;
 
@@ -555,6 +560,41 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
    begin
       Queried := True;
       Reset_Out_Parameters (Value_Kind, Item_Count, UTF8_Used);
+
+      if Selector = Lines_Selector then
+         declare
+            View   : constant Context_Conversions.Object_Pointer := Context_View (Context);
+            Target : constant A11y.Node_Ids.Node_Id := Text_Node (View, Session, Node);
+         begin
+            if Value_Kind = null or else not A11y.Node_Ids.Is_Valid (Target) then
+               return Failure;
+            end if;
+            declare
+               Metadata : constant A11y.Semantic_Snapshots.Node_Metadata :=
+                 A11y.Semantic_Snapshots.Metadata (View.Snapshots.Properties.Nodes, Target);
+               use type A11y.Geometry.Coordinate;
+               function Unsigned (Value : A11y.Geometry.Coordinate) return Native.Native_UInt32 is
+                 (if Value < 0 then 0 else Native.Native_UInt32 (Value));
+               Lines : Natural := 0;
+            begin
+               for L of Metadata.Lines loop
+                  Values (1 + 5 * Lines) := Native.Native_UInt32 (A11y.UTF16_Text.To_UTF16 (Metadata.Content, L.First));
+                  Values (2 + 5 * Lines) := Unsigned (L.Bounds.Origin.X);
+                  Values (3 + 5 * Lines) := Unsigned (L.Bounds.Origin.Y);
+                  Values (4 + 5 * Lines) := Native.Native_UInt32 (L.Bounds.Extent.Width);
+                  Values (5 + 5 * Lines) := Native.Native_UInt32 (L.Bounds.Extent.Height);
+                  Lines := Lines + 1;
+               end loop;
+               Values (0) := Native.Native_UInt32 (Lines);
+               if not Copy_Items (Items, Item_Capacity, Item_Count, Values, 1 + 5 * Lines) then
+                  Reset_Out_Parameters (Value_Kind, Item_Count, UTF8_Used);
+                  return Failure;
+               end if;
+               Value_Kind.all := Native_Value_Lines;
+               return Success;
+            end;
+         end;
+      end if;
 
       if Selector = Text_State_Selector then
          declare

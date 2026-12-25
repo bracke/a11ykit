@@ -1,3 +1,4 @@
+with A11y.Text_Lines;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Ada.Strings.Unbounded;
 
@@ -334,6 +335,12 @@ package body A11ykit.Compatibility is
                      Selection_First => Natural'Min (More.Selection_First, Text'Length),
                      Selection_Last  => Natural'Min (More.Selection_Last, Text'Length),
                      Result          => Check_Result);
+                  --  Lines that do not fit the text are left out: it is one line.
+                  if not A11y.Results.Failed (Check_Result) and then not More.Lines.Is_Empty
+                    and then A11y.Text_Lines.Valid (More.Lines, Text'Length)
+                  then
+                     A11y.Semantic_Snapshots.Set_Lines (Snapshot, Node, More.Lines, Check_Result);
+                  end if;
                end;
                if A11y.Results.Failed (Check_Result) then
                   Result := Check_Result;

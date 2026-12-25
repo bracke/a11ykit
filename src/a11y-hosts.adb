@@ -77,7 +77,8 @@ package body A11y.Hosts is
        Selection_First => Item.Selection_First,
        Selection_Last  => Item.Selection_Last,
        Level       => Item.Level,
-       Value       => Item.Value));
+       Value       => Item.Value,
+       Lines       => Item.Lines));
 
    function Nested (Flat : Node_Vectors.Vector) return Tree is
       Carried : A11ykit.Tree.Node_Vectors.Vector;

@@ -188,6 +188,33 @@ package body A11y.Semantic_Snapshots is
       Result := (Status => A11y.Results.Node_Unavailable);
    end Set_Content;
 
+   procedure Set_Lines
+     (Snapshot : in out Semantic_Snapshot;
+      Node     : A11y.Node_Ids.Node_Id;
+      Lines    : A11y.Text_Lines.Line_Vectors.Vector;
+      Result   : out A11y.Results.Result) is
+   begin
+      for Index in Snapshot.Nodes.First_Index .. Snapshot.Nodes.Last_Index loop
+         if Snapshot.Nodes (Index).Node = Node then
+            declare
+               Item : Node_Metadata_Entry := Snapshot.Nodes (Index);
+            begin
+               if not A11y.Text_Lines.Valid
+                 (Lines, Ada.Strings.Wide_Wide_Unbounded.Length (Item.Metadata.Content))
+               then
+                  Result := (Status => A11y.Results.Invalid_Range);
+                  return;
+               end if;
+               Item.Metadata.Lines := Lines;
+               Snapshot.Nodes.Replace_Element (Index, Item);
+            end;
+            Result := A11y.Results.Ok;
+            return;
+         end if;
+      end loop;
+      Result := (Status => A11y.Results.Node_Unavailable);
+   end Set_Lines;
+
    procedure Set_Heading_Level
      (Snapshot : in out Semantic_Snapshot;
       Node     : A11y.Node_Ids.Node_Id;

@@ -1,3 +1,4 @@
+with A11y.Text_Lines;
 with Ada.Containers.Vectors;
 
 with A11y.Roles;
@@ -39,6 +40,7 @@ package A11ykit.Tree is
       Selection_Last  : Natural := 0;
       Level       : Natural := 0;  --  A heading's level; 0 for none.
       Value       : UString;       --  The value shown, as a setting's.
+      Lines       : A11y.Text_Lines.Line_Vectors.Vector;  --  Where the text's lines are; none: one.
    end record;
 
    package Node_Vectors is new Ada.Containers.Vectors

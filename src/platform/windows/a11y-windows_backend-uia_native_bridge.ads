@@ -796,6 +796,22 @@ package A11y.Windows_Backend.UIA_Native_Bridge is
    with Import, Convention => C,
         External_Name => "a11y_uia_set_text_callbacks";
 
+   --  The lines a node's text is laid out in: at most Capacity, each its
+   --  first UTF-16 code unit in Starts and its left, top, width and height in
+   --  the node's coordinates in Rects; answers how many (0: one line, the
+   --  node's rectangle).
+   type UIA_Lines_Callback is access function
+     (Frame    : access constant Native_UInt64;
+      Starts   : System.Address;
+      Rects    : System.Address;
+      Capacity : Native_UInt32;
+      Context  : System.Address)
+      return Native_UInt32
+   with Convention => C;
+
+   procedure Set_Lines_Callback (Lines : UIA_Lines_Callback)
+   with Import, Convention => C, External_Name => "a11y_uia_set_lines_callback";
+
    --  Text: UTF-16, NUL-terminated; Assertive 1 interrupts, 0 waits.
    function Raise_Notification
      (Handle    : System.Address;

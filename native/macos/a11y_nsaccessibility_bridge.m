@@ -69,7 +69,9 @@ enum {
        where it starts, then where it ends, in UTF-16 code units. */
     A11Y_NSAX_SELECTOR_TEXT_STATE = 13u,
     A11Y_NSAX_SELECTOR_SELECT_TEXT_FIRST = 14u,
-    A11Y_NSAX_SELECTOR_SELECT_TEXT_LAST = 15u
+    A11Y_NSAX_SELECTOR_SELECT_TEXT_LAST = 15u,
+    /* The lines a node's text is laid out in. */
+    A11Y_NSAX_SELECTOR_LINES = 16u
 };
 
 enum {
@@ -83,8 +85,13 @@ enum {
     A11Y_NSAX_VALUE_RECTANGLE = 7u,
     /* UTF-8 text, with items: the caret plus one (0: none), and the
        selected run's start and end, in UTF-16 code units. */
-    A11Y_NSAX_VALUE_TEXT = 8u
+    A11Y_NSAX_VALUE_TEXT = 8u,
+    /* Items: how many lines, then for each its first UTF-16 code unit and
+       its left, top, width and height in the window's pixels. */
+    A11Y_NSAX_VALUE_LINES = 9u
 };
+
+#define A11Y_NSAX_MAX_LINES 256u
 
 enum {
     A11Y_NSAX_ATTRIBUTE_ROLE = 1u,
@@ -604,6 +611,8 @@ static int32_t a11y_nsax_decode_i32(unsigned int value) {
 - (unsigned long long)a11ySession;
 - (unsigned long long)a11yNode;
 - (BOOL)a11yText:(NSString **)text caret:(NSInteger *)caret selection:(NSRange *)selection;
+- (BOOL)a11yScreenRect:(NSRect)local into:(NSRect *)frame;
+- (NSUInteger)a11yLineStarts:(NSUInteger *)starts frames:(NSRect *)frames;
 @end
 
 @interface A11yNSAXHostView : NSView {
@@ -781,6 +790,65 @@ static NSRange a11y_nsax_clamp_range(NSRange range, NSUInteger length) {
 
 /* The text a node shows, if it has any: the string, the caret (-1 for
    none) and the selected run, in UTF-16 code units and within the string. */
+/* The node's lines: their first UTF-16 code units in Starts and their
+   frames in screen coordinates in Frames, each room for
+   A11Y_NSAX_MAX_LINES. Answers how many; 0 is one line, the node's frame. */
+- (NSUInteger)a11yLineStarts:(NSUInteger *)starts frames:(NSRect *)frames {
+    unsigned int value_kind = A11Y_NSAX_VALUE_NONE;
+    unsigned int *items;
+    unsigned long long item_count = 0;
+    unsigned long long capacity = 1u + 5u * A11Y_NSAX_MAX_LINES;
+    char utf8[1];
+    unsigned long long utf8_used = 0;
+    NSUInteger count;
+    NSUInteger index;
+
+    if (a11y_value_callback == 0) {
+        return 0;
+    }
+    items = (unsigned int *)calloc((size_t)capacity, sizeof(unsigned int));
+    if (items == 0) {
+        return 0;
+    }
+    if (a11y_value_callback(a11y_session, a11y_node, A11Y_NSAX_SELECTOR_LINES, 0u,
+                            &value_kind, items, capacity, &item_count,
+                            utf8, 0u, &utf8_used, a11y_context) == 0
+        || value_kind != A11Y_NSAX_VALUE_LINES || item_count < 1u) {
+        free(items);
+        return 0;
+    }
+    count = items[0];
+    if (count > A11Y_NSAX_MAX_LINES || item_count < 1u + 5u * (unsigned long long)count) {
+        free(items);
+        return 0;
+    }
+    for (index = 0; index < count; ++index) {
+        NSRect local = NSMakeRect((CGFloat)items[2 + 5 * index], (CGFloat)items[3 + 5 * index],
+                                  (CGFloat)items[4 + 5 * index], (CGFloat)items[5 + 5 * index]);
+        starts[index] = items[1 + 5 * index];
+        if (![self a11yScreenRect:local into:&frames[index]]) {
+            free(items);
+            return 0;
+        }
+    }
+    free(items);
+    return count;
+}
+
+/* The line of Count lines starting at Starts that UTF-16 offset Index
+   falls on: the last for one past the end. */
+static NSUInteger a11y_nsax_line_in(const NSUInteger *starts, NSUInteger count, NSUInteger index) {
+    NSUInteger line = 0;
+    NSUInteger probe;
+    for (probe = 1; probe < count; ++probe) {
+        if (starts[probe] > index) {
+            break;
+        }
+        line = probe;
+    }
+    return line;
+}
+
 - (BOOL)a11yText:(NSString **)text caret:(NSInteger *)caret selection:(NSRange *)selection {
     unsigned int value_kind = A11Y_NSAX_VALUE_NONE;
     unsigned int items[128];
@@ -875,10 +943,6 @@ static NSRange a11y_nsax_clamp_range(NSRange range, NSUInteger length) {
    (points, bottom left origin), which is what AXPosition and AXSize are in. */
 - (BOOL)a11yScreenFrame:(NSRect *)frame {
     id value;
-    NSWindow *window;
-    NSRect local;
-    NSRect content;
-    CGFloat scale;
 
     if (a11y_attached_window == nil
         || ![a11y_attached_window isKindOfClass:[NSWindow class]]) {
@@ -889,8 +953,21 @@ static NSRange a11y_nsax_clamp_range(NSRange range, NSUInteger length) {
     if (![value isKindOfClass:[NSValue class]]) {
         return NO;
     }
+    return [self a11yScreenRect:[(NSValue *)value rectValue] into:frame];
+}
+
+/* A rectangle in the window's client area (top left origin, in the
+   window's pixels), in Cocoa screen coordinates. */
+- (BOOL)a11yScreenRect:(NSRect)local into:(NSRect *)frame {
+    NSWindow *window;
+    NSRect content;
+    CGFloat scale;
+
+    if (a11y_attached_window == nil
+        || ![a11y_attached_window isKindOfClass:[NSWindow class]]) {
+        return NO;
+    }
     window = (NSWindow *)a11y_attached_window;
-    local = [(NSValue *)value rectValue];
     scale = [window backingScaleFactor];
     if (scale <= 0.0) {
         scale = 1.0;
@@ -1031,6 +1108,14 @@ static NSRange a11y_nsax_clamp_range(NSRange range, NSUInteger length) {
         } else if ([attribute isEqualToString:@"AXVisibleCharacterRange"]) {
             return [NSValue valueWithRange:NSMakeRange(0, [text length])];
         }
+        {
+            NSUInteger starts[A11Y_NSAX_MAX_LINES];
+            NSRect frames[A11Y_NSAX_MAX_LINES];
+            NSUInteger lines = [self a11yLineStarts:starts frames:frames];
+            if (lines > 0) {
+                return [NSNumber numberWithUnsignedInteger:a11y_nsax_line_in(starts, lines, shown.location)];
+            }
+        }
         return [NSNumber numberWithUnsignedInteger:
             a11y_nsax_line_of(text, shown.location)];
     }
@@ -1112,16 +1197,59 @@ static NSRange a11y_nsax_clamp_range(NSRange range, NSUInteger length) {
                                      @"AXRangeForPosition", nil];
 }
 
-/* A node's text by range, line and index: its lines are the runs between
-   its line breaks, and every range lies within the node's own frame. */
+/* A node's text by range, line and index: its lines are those the
+   application laid it out in, each in its own frame; without them, the runs
+   between its line breaks, every range within the node's own frame. */
 - (id)accessibilityAttributeValue:(NSString *)attribute forParameter:(id)parameter {
     NSString *text = nil;
     NSUInteger length;
+    NSUInteger starts[A11Y_NSAX_MAX_LINES];
+    NSRect frames[A11Y_NSAX_MAX_LINES];
+    NSUInteger lines;
 
     if (![self a11yText:&text caret:0 selection:0]) {
         return nil;
     }
     length = [text length];
+    lines = [self a11yLineStarts:starts frames:frames];
+    if (lines > 0) {
+        if ([attribute isEqualToString:@"AXBoundsForRange"] && [parameter isKindOfClass:[NSValue class]]) {
+            NSRange range = a11y_nsax_clamp_range([(NSValue *)parameter rangeValue], length);
+            NSUInteger from = a11y_nsax_line_in(starts, lines, range.location);
+            NSUInteger to = range.length > 0
+                ? a11y_nsax_line_in(starts, lines, range.location + range.length - 1) : from;
+            NSRect bounds = frames[from];
+            NSUInteger line;
+            for (line = from + 1; line <= to; ++line) {
+                bounds = NSUnionRect(bounds, frames[line]);
+            }
+            return [NSValue valueWithRect:bounds];
+        }
+        if ([attribute isEqualToString:@"AXLineForIndex"] && [parameter isKindOfClass:[NSNumber class]]) {
+            return [NSNumber numberWithUnsignedInteger:
+                a11y_nsax_line_in(starts, lines, [(NSNumber *)parameter unsignedIntegerValue])];
+        }
+        if ([attribute isEqualToString:@"AXRangeForLine"] && [parameter isKindOfClass:[NSNumber class]]) {
+            NSUInteger wanted = [(NSNumber *)parameter unsignedIntegerValue];
+            NSUInteger first, last;
+            if (wanted >= lines) {
+                return [NSValue valueWithRange:NSMakeRange(length, 0)];
+            }
+            first = starts[wanted] < length ? starts[wanted] : length;
+            last = wanted + 1 < lines && starts[wanted + 1] < length ? starts[wanted + 1] : length;
+            return [NSValue valueWithRange:NSMakeRange(first, last > first ? last - first : 0)];
+        }
+        if ([attribute isEqualToString:@"AXRangeForPosition"] && [parameter isKindOfClass:[NSValue class]]) {
+            NSPoint point = [(NSValue *)parameter pointValue];
+            NSUInteger line;
+            for (line = 0; line < lines; ++line) {
+                if (NSPointInRect(point, frames[line]) && starts[line] < length) {
+                    return [NSValue valueWithRange:[text rangeOfComposedCharacterSequenceAtIndex:starts[line]]];
+                }
+            }
+            return [NSValue valueWithRange:NSMakeRange(0, 0)];
+        }
+    }
     if ([attribute isEqualToString:@"AXStringForRange"]
         || [attribute isEqualToString:@"AXAttributedStringForRange"]
         || [attribute isEqualToString:@"AXBoundsForRange"]) {

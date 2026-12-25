@@ -134,8 +134,24 @@ typedef uint32_t (*a11y_uia_select_text_callback)(const uint64_t *frame,
                                                   uint32_t last,
                                                   void *context);
 
+/* The lines a node's text is laid out in: at most Capacity, each its first
+   UTF-16 code unit in Starts and its left, top, width and height in Rects,
+   in the node's coordinates. Answers how many; 0 is one line, drawn in the
+   node's rectangle. */
+typedef uint32_t (*a11y_uia_lines_callback)(const uint64_t *frame,
+                                            uint32_t *starts,
+                                            double *rects,
+                                            uint32_t capacity,
+                                            void *context);
+
 static a11y_uia_text_callback a11y_uia_text_query_fn = 0;
 static a11y_uia_select_text_callback a11y_uia_select_text_fn = 0;
+static a11y_uia_lines_callback a11y_uia_lines_fn = 0;
+
+void a11y_uia_set_lines_callback(a11y_uia_lines_callback lines)
+{
+    a11y_uia_lines_fn = lines;
+}
 
 void a11y_uia_set_text_callbacks(a11y_uia_text_callback text,
                                  a11y_uia_select_text_callback select_text)
@@ -3950,6 +3966,53 @@ struct a11y_uia_text_range {
 static const ITextProviderVtbl a11y_uia_text_pattern_vtbl;
 static const ITextRangeProviderVtbl a11y_uia_text_range_vtbl;
 
+#define A11Y_UIA_MAX_LINES 256
+#if defined(_MSC_VER)
+#define A11Y_UIA_THREAD_LOCAL __declspec(thread)
+#else
+#define A11Y_UIA_THREAD_LOCAL __thread
+#endif
+
+/* The lines of the node whose text was fetched last on this thread: what
+   a text unit of a line is, until the next fetch. No lines is one line. */
+struct a11y_uia_lines {
+    int count;
+    uint32_t starts[A11Y_UIA_MAX_LINES];
+    double rects[4 * A11Y_UIA_MAX_LINES];
+};
+static A11Y_UIA_THREAD_LOCAL struct a11y_uia_lines a11y_uia_current_lines;
+
+static void a11y_uia_lines_fetch(struct a11y_uia_callback_provider *provider) {
+    uint64_t frame[6];
+    uint32_t count;
+    a11y_uia_current_lines.count = 0;
+    if (provider == 0 || a11y_uia_lines_fn == 0) {
+        return;
+    }
+    frame[0] = provider->session;
+    frame[1] = provider->provider;
+    frame[2] = provider->object_token;
+    frame[3] = 0;
+    frame[4] = 0;
+    frame[5] = 0;
+    count = a11y_uia_lines_fn(frame, a11y_uia_current_lines.starts, a11y_uia_current_lines.rects,
+                              A11Y_UIA_MAX_LINES, provider->callback_context);
+    a11y_uia_current_lines.count = count > A11Y_UIA_MAX_LINES ? A11Y_UIA_MAX_LINES : (int)count;
+}
+
+/* The line of the current lines holding Offset, 0 for the first. */
+static int a11y_uia_line_of(int offset) {
+    int line = 0;
+    int index;
+    for (index = 1; index < a11y_uia_current_lines.count; ++index) {
+        if ((int)a11y_uia_current_lines.starts[index] > offset) {
+            break;
+        }
+        line = index;
+    }
+    return line;
+}
+
 /* The node's text, caret and selection; Text, when asked for, is the
    caller's to free. Answers 1 for a node with text. */
 static int a11y_uia_text_fetch(struct a11y_uia_callback_provider *provider,
@@ -4017,6 +4080,7 @@ static int a11y_uia_text_fetch(struct a11y_uia_callback_provider *provider,
         *text = wide;
     }
     free(utf8);
+    a11y_uia_lines_fetch(provider);
     return 1;
 }
 
@@ -4041,6 +4105,16 @@ static int a11y_uia_text_is_boundary(const WCHAR *text, int length, int offset,
         case TextUnit_Word:
             return a11y_uia_text_is_space(text[offset - 1]) && !a11y_uia_text_is_space(text[offset]);
         case TextUnit_Line:
+            if (a11y_uia_current_lines.count > 0) {
+                int index;
+                for (index = 0; index < a11y_uia_current_lines.count; ++index) {
+                    if ((int)a11y_uia_current_lines.starts[index] == offset) {
+                        return 1;
+                    }
+                }
+                return 0;
+            }
+            /* fall through: without lines, a line ends at a line break */
         case TextUnit_Paragraph:
             return text[offset - 1] == L'\n' || text[offset - 1] == 0x2028 || text[offset - 1] == 0x2029;
         default:
@@ -4463,7 +4537,38 @@ static HRESULT STDMETHODCALLTYPE a11y_uia_text_range_get_bounding_rectangles(
     }
     *result = 0;
     memset(&bounds, 0, sizeof(bounds));
-    /* Every run lies within the node: its own rectangle stands for them. */
+    /* The rectangles of the lines the run takes, or of the line of an empty
+       run, in screen coordinates. */
+    {
+        int length = 0;
+        if (a11y_uia_text_fetch(range->provider, 0, &length, 0, 0, 0) && a11y_uia_current_lines.count > 0) {
+            int from, to, line, count;
+            a11y_uia_text_range_clamp(range, length);
+            from = a11y_uia_line_of(range->start);
+            to = range->end > range->start ? a11y_uia_line_of(range->end - 1) : from;
+            count = to - from + 1;
+            array = SafeArrayCreateVector(VT_R8, 0, (ULONG)(4 * count));
+            if (array == 0) {
+                return E_OUTOFMEMORY;
+            }
+            if (SUCCEEDED(SafeArrayAccessData(array, (void **)&items))) {
+                for (line = from; line <= to; ++line) {
+                    double left = a11y_uia_current_lines.rects[4 * line];
+                    double top = a11y_uia_current_lines.rects[4 * line + 1];
+                    a11y_uia_client_to_screen(range->provider, &left, &top);
+                    items[4 * (line - from)] = left;
+                    items[4 * (line - from) + 1] = top;
+                    items[4 * (line - from) + 2] = a11y_uia_current_lines.rects[4 * line + 2];
+                    items[4 * (line - from) + 3] = a11y_uia_current_lines.rects[4 * line + 3];
+                }
+                SafeArrayUnaccessData(array);
+            }
+            *result = array;
+            return S_OK;
+        }
+    }
+    /* Without lines every run lies within the node: its own rectangle stands
+       for them. */
     hr = range->provider->fragment_iface != 0
         ? IRawElementProviderFragment_get_BoundingRectangle(
               (IRawElementProviderFragment *)range->provider->fragment_iface, &bounds)

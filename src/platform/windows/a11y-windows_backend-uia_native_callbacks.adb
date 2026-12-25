@@ -21,6 +21,7 @@ with A11y.Native_Identity;
 with A11y.Native_Requests;
 with A11y.Node_Ids;
 with A11y.Semantic_Snapshots;
+with A11y.Text_Lines;
 with A11y.UTF16_Text;
 with A11y.Values;
 
@@ -472,6 +473,54 @@ package body A11y.Windows_Backend.UIA_Native_Callbacks is
       when others =>
          return 0;
    end Copy_Text_Callback;
+
+   type Line_Starts is array (Natural range 0 .. A11y.Text_Lines.Max_Lines - 1) of aliased Native.Native_UInt32
+   with Convention => C;
+   type Line_Rects is array (Natural range 0 .. 4 * A11y.Text_Lines.Max_Lines - 1) of aliased Interfaces.C.double
+   with Convention => C;
+   package Line_Starts_Conversions is new System.Address_To_Access_Conversions (Line_Starts);
+   package Line_Rects_Conversions is new System.Address_To_Access_Conversions (Line_Rects);
+
+   function Copy_Lines_Callback
+     (Frame    : access constant Native.Native_UInt64;
+      Starts   : System.Address;
+      Rects    : System.Address;
+      Capacity : Native.Native_UInt32;
+      Context  : System.Address)
+      return Native.Native_UInt32
+   is
+      Node : constant A11y.Node_Ids.Node_Id := Text_Node (Frame, Context);
+   begin
+      if not A11y.Node_Ids.Is_Valid (Node) or else Starts = System.Null_Address or else Rects = System.Null_Address
+      then
+         return 0;
+      end if;
+      declare
+         View     : constant Context_Conversions.Object_Pointer := Context_Conversions.To_Pointer (Context);
+         Metadata : constant A11y.Semantic_Snapshots.Node_Metadata :=
+           A11y.Semantic_Snapshots.Metadata (View.Snapshots.Properties.Nodes, Node);
+         Room     : constant Natural :=
+           (if Capacity > Native.Native_UInt32 (A11y.Text_Lines.Max_Lines) then A11y.Text_Lines.Max_Lines
+            else Natural (Capacity));
+         First    : constant Line_Starts_Conversions.Object_Pointer := Line_Starts_Conversions.To_Pointer (Starts);
+         Box      : constant Line_Rects_Conversions.Object_Pointer := Line_Rects_Conversions.To_Pointer (Rects);
+         Count    : Natural := 0;
+      begin
+         for L of Metadata.Lines loop
+            exit when Count = Room;
+            First (Count) := Native.Native_UInt32 (A11y.UTF16_Text.To_UTF16 (Metadata.Content, L.First));
+            Box (4 * Count) := Interfaces.C.double (L.Bounds.Origin.X);
+            Box (4 * Count + 1) := Interfaces.C.double (L.Bounds.Origin.Y);
+            Box (4 * Count + 2) := Interfaces.C.double (L.Bounds.Extent.Width);
+            Box (4 * Count + 3) := Interfaces.C.double (L.Bounds.Extent.Height);
+            Count := Count + 1;
+         end loop;
+         return Native.Native_UInt32 (Count);
+      end;
+   exception
+      when others =>
+         return 0;
+   end Copy_Lines_Callback;
 
    function Select_Text_Callback
      (Frame   : access constant Native.Native_UInt64;

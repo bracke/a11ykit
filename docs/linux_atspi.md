@@ -515,8 +515,12 @@ the Text interface from that content, each node from its own: `GetText`
 (an end of -1 reads to the end), `GetCharacterCount`, `GetCaretOffset`,
 `GetCharacterAtOffset`, `GetStringAtOffset` by character, word, sentence,
 line or paragraph, the older `GetTextAtOffset`, `GetTextBeforeOffset` and
-`GetTextAfterOffset`, the selection methods, and extents as the node's
-rectangle. Offsets count characters, not bytes. A word or a sentence runs on
+`GetTextAfterOffset`, the selection methods, extents and `GetOffsetAtPoint`.
+A node with lines (`A11y.Text_Lines`) has its lines as given, each with its
+own rectangle: a character's extents are its line's, a range's the union of
+the lines it covers, and the offset at a point is the start of the line
+there. Without lines, a line runs to a line feed and every extent is the
+node's rectangle. Offsets count characters, not bytes. A word or a sentence runs on
 through the blanks after it, as AT-SPI's own toolkits answer; a sentence ends
 at `.`, `!`, `?`, `…` or `。` and what closes it, or at a line feed.
 `CharacterCount` and `CaretOffset` are served as properties too. Moving the

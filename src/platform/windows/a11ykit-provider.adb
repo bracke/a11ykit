@@ -167,6 +167,7 @@ package body A11ykit.Provider is
       end if;
 
       Native.Set_Text_Callbacks (Callbacks.Copy_Text_Callback'Access, Callbacks.Select_Text_Callback'Access);
+      Native.Set_Lines_Callback (Callbacks.Copy_Lines_Callback'Access);
       return
         Native.Create_Callback_Provider_Host_Window
           (Native.Native_UInt64 (A11y.Native_Identity.To_Natural (Session)),
