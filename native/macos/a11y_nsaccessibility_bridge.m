@@ -1905,7 +1905,8 @@ int a11y_nsax_post_notification_for_node(void *host, unsigned long long node,
 }
 
 /* A message for VoiceOver to speak: an announcement request, posted on
-   the application, high priority when assertive. Text is UTF-8. */
+   the application (none yet: dropped), high priority when assertive.
+   Text is UTF-8. */
 int a11y_nsax_announce(const char *text, unsigned int assertive) {
 #if defined(__APPLE__) && defined(__MACH__)
     @try {
@@ -1914,11 +1915,11 @@ int a11y_nsax_announce(const char *text, unsigned int assertive) {
             return 0;
         }
         message = [NSString stringWithUTF8String:text];
-        if (message == nil) {
+        if (message == nil || NSApp == nil) {
             return 0;
         }
         NSAccessibilityPostNotificationWithUserInfo(
-            NSApp != nil ? (id)NSApp : (id)a11y_root,
+            NSApp,
             NSAccessibilityAnnouncementRequestedNotification,
             @{ NSAccessibilityAnnouncementKey : message,
                NSAccessibilityPriorityKey :
