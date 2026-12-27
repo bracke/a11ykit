@@ -1610,7 +1610,8 @@ conformance tests. `Create_Platform_Default` is retained as a target-aware
 compatibility alias for code that adopted the staged constructor name.
 
 The current registry uses `A11y.Node_Ids.Max_Node_Ids`, a fixed bound of 65,536
-entries. Exceeding that bound returns `No_Node` during allocation; later phases
+entries; its records, like a semantic tree's, grow with the ids in use rather
+than being reserved. Exceeding that bound returns `No_Node` during allocation; later phases
 should convert that into a structured allocation result.
 `Node_Id` validity follows the same bound: zero and fabricated values above
 `Max_Node_Ids` are invalid, and backend identity helpers reject them before

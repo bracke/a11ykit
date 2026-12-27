@@ -1,3 +1,5 @@
+with Ada.Containers.Vectors;
+
 with A11y.Capabilities;
 with A11y.Node_Ids;
 with A11y.Nodes;
@@ -36,7 +38,9 @@ package A11y.Registry is
       Tombstone    : Boolean := False;
    end record;
 
-   type Registry_Table is array (Positive range 1 .. Max_Nodes) of Registry_Record;
+   package Registry_Tables is new Ada.Containers.Vectors
+     (Index_Type   => Positive,
+      Element_Type => Registry_Record);
 
    protected type Node_Registry is
       procedure Can_Configure_Limits
@@ -83,7 +87,8 @@ package A11y.Registry is
         (A11y.Resource_Limits.Value
            (A11y.Resource_Limits.Default_Config,
             A11y.Resource_Limits.Outstanding_Callbacks));
-      Records : Registry_Table;
+      --  A record for each id allocated so far, 1 .. Next_Id - 1.
+      Records : Registry_Tables.Vector;
    end Node_Registry;
 
 private

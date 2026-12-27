@@ -122,11 +122,17 @@ private
       Children : Child_Vectors.Vector;
    end record;
 
-   type Node_Table is array (Positive range 1 .. Max_Attached_Nodes) of Node_Record;
+   package Node_Tables is new Ada.Containers.Vectors
+     (Index_Type   => Positive,
+      Element_Type => Node_Record);
 
+   --  Nodes holds a slot per node id up to the highest one attached so far,
+   --  not one for every id there could be (Max_Attached_Nodes): a snapshot
+   --  holds several trees, and reserving them all took 26 MB a window. A slot
+   --  past its end is a node not attached.
    type Semantic_Tree is record
       Root_Node : A11y.Node_Ids.Node_Id := A11y.Node_Ids.No_Node;
-      Nodes     : Node_Table;
+      Nodes     : Node_Tables.Vector;
    end record;
 
 end A11y.Trees;

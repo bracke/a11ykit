@@ -163,9 +163,9 @@ package body A11ykit.Provider is
       Metadata : A11y.Semantic_Snapshots.Node_Metadata;
       Check    : A11y.Results.Result;
    begin
-      --  Publish allocates a fresh, default-initialized bundle. Reassigning the
-      --  25+ MiB aggregate here would materialize a temporary on the caller's
-      --  task stack before copying it into the heap-owned bundle.
+      --  Publish allocates a fresh, default-initialized bundle. Reassigning
+      --  the aggregate here would materialize a temporary on the caller's task
+      --  stack before copying it into the heap-owned bundle.
       Snapshots.Accessible.Nodes :=
         A11ykit.Compatibility.To_Semantic_Snapshot (Tree, Result);
       if A11y.Results.Failed (Result) then
@@ -468,10 +468,10 @@ package body A11ykit.Provider is
          return;
       end if;
 
-      --  Both semantic sessions and native snapshot bundles contain bounded
-      --  stores sized for a complete accessibility tree. Keep them off the
-      --  caller's stack: GUI and test runtimes commonly give Ada tasks a much
-      --  smaller stack than the main environment task.
+      --  Both semantic sessions and native snapshot bundles hold tables of a
+      --  byte or so per node id there could be. Keep them off the caller's
+      --  stack: GUI and test runtimes commonly give Ada tasks a much smaller
+      --  stack than the main environment task.
       Semantic := new A11y.Sessions.Semantic_Session;
       Snapshots := new A11y.Linux.ATSPi_Method_Router.Snapshot_Bundle;
 

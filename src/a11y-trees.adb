@@ -9,6 +9,19 @@ package body A11y.Trees is
    function In_Range (Node : A11y.Node_Ids.Node_Id) return Boolean is
      (Is_Addressable (Node));
 
+   --  Whether the node of Slot is attached; a slot not reached yet is not.
+   function Attached_At (Self : Semantic_Tree; Slot : Natural) return Boolean is
+     (Slot in 1 .. Self.Nodes.Last_Index and then Self.Nodes (Slot).Attached);
+
+   --  Give the tree its slots up to Slot, those added not attached.
+   procedure Reach (Self : in out Semantic_Tree; Slot : Positive) is
+      use type Ada.Containers.Count_Type;
+   begin
+      if Slot > Self.Nodes.Last_Index then
+         Self.Nodes.Append (Node_Record'(others => <>), Ada.Containers.Count_Type (Slot) - Self.Nodes.Length);
+      end if;
+   end Reach;
+
    function Is_Addressable
      (Node : A11y.Node_Ids.Node_Id)
       return Boolean is
@@ -48,7 +61,7 @@ package body A11y.Trees is
    is
       Slot : constant Natural := Slot_Of (Node);
    begin
-      return In_Range (Node) and then Self.Nodes (Slot).Attached;
+      return In_Range (Node) and then Attached_At (Self, Slot);
    end Is_Attached;
 
    function Parent_Of
@@ -58,7 +71,7 @@ package body A11y.Trees is
    is
       Slot : constant Natural := Slot_Of (Node);
    begin
-      if not In_Range (Node) or else not Self.Nodes (Slot).Attached then
+      if not In_Range (Node) or else not Attached_At (Self, Slot) then
          return A11y.Node_Ids.No_Node;
       end if;
       return Self.Nodes (Slot).Parent;
@@ -71,7 +84,7 @@ package body A11y.Trees is
    is
       Slot : constant Natural := Slot_Of (Node);
    begin
-      if not In_Range (Node) or else not Self.Nodes (Slot).Attached then
+      if not In_Range (Node) or else not Attached_At (Self, Slot) then
          return 0;
       end if;
       return Natural (Self.Nodes (Slot).Children.Length);
@@ -86,12 +99,12 @@ package body A11y.Trees is
       Slot : constant Natural := Slot_Of (Node);
       Count : Natural := 0;
    begin
-      if In_Range (Node) then
+      if In_Range (Node) and then Attached_At (Self, Slot) then
          Count := Natural (Self.Nodes (Slot).Children.Length);
       end if;
 
       if not In_Range (Node)
-        or else not Self.Nodes (Slot).Attached
+        or else not Attached_At (Self, Slot)
         or else Index > Count
       then
          return A11y.Node_Ids.No_Node;
@@ -106,7 +119,7 @@ package body A11y.Trees is
    is
       Slot : constant Natural := Slot_Of (Node);
    begin
-      if not In_Range (Node) or else not Self.Nodes (Slot).Attached then
+      if not In_Range (Node) or else not Attached_At (Self, Slot) then
          return Child_Vectors.Empty_Vector;
       end if;
       return Self.Nodes (Slot).Children;
@@ -137,7 +150,7 @@ package body A11y.Trees is
    is
       Parent_Slot : constant Natural := Slot_Of (Parent);
    begin
-      if not In_Range (Parent) or else not Self.Nodes (Parent_Slot).Attached then
+      if not In_Range (Parent) or else not Attached_At (Self, Parent_Slot) then
          return 0;
       end if;
 
@@ -170,6 +183,7 @@ package body A11y.Trees is
          Result := (Status => A11y.Results.Invalid_State);
       else
          Self.Root_Node := Node;
+         Reach (Self, Slot);
          Self.Nodes (Slot).Attached := True;
          Self.Nodes (Slot).Parent := A11y.Node_Ids.No_Node;
          Result := A11y.Results.Ok;
@@ -187,11 +201,12 @@ package body A11y.Trees is
    begin
       if not Valid_Attachment_Pair (Parent, Child) then
          Result := (Status => A11y.Results.Invalid_Argument);
-      elsif not Self.Nodes (Parent_Slot).Attached then
+      elsif not Attached_At (Self, Parent_Slot) then
          Result := (Status => A11y.Results.Node_Unavailable);
-      elsif Self.Nodes (Child_Slot).Attached then
+      elsif Attached_At (Self, Child_Slot) then
          Result := (Status => A11y.Results.Invalid_State);
       else
+         Reach (Self, Child_Slot);
          Self.Nodes (Child_Slot).Attached := True;
          Self.Nodes (Child_Slot).Parent := Parent;
          Self.Nodes (Parent_Slot).Children.Append (Child);
@@ -209,7 +224,7 @@ package body A11y.Trees is
       Parent_Slot : Natural;
       Index : Natural;
    begin
-      if not In_Range (Node) or else not Self.Nodes (Slot).Attached then
+      if not In_Range (Node) or else not Attached_At (Self, Slot) then
          Result := (Status => A11y.Results.Node_Unavailable);
          return;
       end if;
@@ -250,7 +265,7 @@ package body A11y.Trees is
          Children : Child_Vectors.Vector;
       begin
          if not In_Range (Current)
-           or else not Self.Nodes (Current_Slot).Attached
+           or else not Attached_At (Self, Current_Slot)
          then
             return;
          end if;
@@ -265,7 +280,7 @@ package body A11y.Trees is
          Self.Nodes (Current_Slot).Children.Clear;
       end Clear_Subtree;
    begin
-      if not In_Range (Node) or else not Self.Nodes (Slot).Attached then
+      if not In_Range (Node) or else not Attached_At (Self, Slot) then
          Result := (Status => A11y.Results.Node_Unavailable);
          return;
       end if;
@@ -300,8 +315,8 @@ package body A11y.Trees is
       if not Valid_Attachment_Pair (New_Parent, Node) then
          Result := (Status => A11y.Results.Invalid_Argument);
       elsif not Can_Move_Node (Self.Root_Node, New_Parent, Node)
-        or else not Self.Nodes (Node_Slot).Attached
-        or else not Self.Nodes (New_Parent_Slot).Attached
+        or else not Attached_At (Self, Node_Slot)
+        or else not Attached_At (Self, New_Parent_Slot)
       then
          Result := (Status => A11y.Results.Node_Unavailable);
       elsif Is_Descendant (Self, Node, New_Parent) then
@@ -340,8 +355,8 @@ package body A11y.Trees is
          return (Status => A11y.Results.Invalid_State);
       end if;
 
-      for Slot in Self.Nodes'Range loop
-         if Self.Nodes (Slot).Attached then
+      for Slot in 1 .. Self.Nodes.Last_Index loop
+         if Attached_At (Self, Slot) then
             declare
                Current : A11y.Node_Ids.Node_Id :=
                  A11y.Node_Ids.From_Natural (Slot);

@@ -110,6 +110,39 @@ package body A11y_Tree_Tests is
         (A11y.Results.Succeeded (Result)
          and then not A11y.Trees.Is_Attached (Semantic_Tree, Button_Id),
          "semantic tree detaches nodes from exposure");
+
+      --  A tree has slots only up to the highest id attached: an id past
+      --  them is a node not attached, and attaching it keeps the others.
+      declare
+         Far_Id  : constant A11y.Node_Ids.Node_Id :=
+           A11y.Node_Ids.From_Natural (A11y.Trees.Max_Attached_Nodes);
+         Copy    : A11y.Trees.Semantic_Tree;
+      begin
+         Check
+           (not A11y.Trees.Is_Attached (Semantic_Tree, Far_Id)
+            and then A11y.Trees.Child_Count (Semantic_Tree, Far_Id) = 0
+            and then A11y.Trees.Child_At (Semantic_Tree, Far_Id, 1) = A11y.Node_Ids.No_Node
+            and then A11y.Trees.Children_Of (Semantic_Tree, Far_Id).Is_Empty
+            and then A11y.Trees.Parent_Of (Semantic_Tree, Far_Id) = A11y.Node_Ids.No_Node,
+            "semantic tree answers for an id it has not reached");
+         A11y.Trees.Attach (Semantic_Tree, Far_Id, Button_Id, Result);
+         Check
+           (Result.Status = A11y.Results.Node_Unavailable,
+            "semantic tree attaches nothing to an id it has not reached");
+         A11y.Trees.Detach_Subtree (Semantic_Tree, Far_Id, Result);
+         Check
+           (Result.Status = A11y.Results.Node_Unavailable,
+            "semantic tree detaches no id it has not reached");
+         Copy := Semantic_Tree;
+         A11y.Trees.Attach (Semantic_Tree, Root_Id, Far_Id, Result);
+         Check
+           (A11y.Results.Succeeded (Result)
+            and then A11y.Trees.Parent_Of (Semantic_Tree, Far_Id) = Root_Id
+            and then A11y.Trees.Is_Attached (Semantic_Tree, Window_Id)
+            and then A11y.Results.Succeeded (A11y.Trees.Validate (Semantic_Tree))
+            and then not A11y.Trees.Is_Attached (Copy, Far_Id),
+            "semantic tree attaches the highest id, its copy left as it was");
+      end;
    end Test_Semantic_Tree;
 
    procedure Test_Exposure_View is

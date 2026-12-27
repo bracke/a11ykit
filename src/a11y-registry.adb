@@ -17,7 +17,7 @@ package body A11y.Registry is
            (A11y.Resource_Limits.Value
               (Limits, A11y.Resource_Limits.Outstanding_Callbacks));
 
-         for Index in Records'Range loop
+         for Index in 1 .. Records.Last_Index loop
             if Records (Index).Used
               and then Records (Index).Pinned > Candidate
             then
@@ -48,6 +48,7 @@ package body A11y.Registry is
             Id := A11y.Node_Ids.No_Node;
          else
             Id := A11y.Node_Ids.From_Natural (Next_Id);
+            Records.Append (Registry_Record'(others => <>));
             Next_Id := Next_Id + 1;
          end if;
       end Allocate;
