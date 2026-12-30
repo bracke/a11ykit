@@ -271,10 +271,13 @@ package body A11ykit.Compatibility is
       for Index in Tree.Nodes.First_Index .. Tree.Nodes.Last_Index loop
          declare
             Item : constant A11ykit.Tree.Node := Tree.Nodes (Index);
+            States : A11y.States.State_Set := To_Semantic_States (Item.Node_State, Item.Node_Role);
             More : constant A11ykit.Tree.Detail := A11ykit.Tree.Detail_Of (Tree, Index);
             Node : constant A11y.Node_Ids.Node_Id :=
               Node_Id_For_Index (Tree, Index);
          begin
+            States (A11y.States.Expandable) := More.Expandable;
+            States (A11y.States.Expanded) := More.Expandable and More.Expanded;
             A11y.Semantic_Snapshots.Set_Node
               (Snapshot     => Snapshot,
                Node         => Node,
@@ -313,8 +316,7 @@ package body A11ykit.Compatibility is
               Landmark     =>
                 (Status => A11y.Properties.Unsupported,
                  Value  => Null_Unbounded_String),
-              States       =>
-                To_Semantic_States (Item.Node_State, Item.Node_Role),
+              States       => States,
               Capabilities => With_Text
                 (To_Semantic_Capabilities (Item.Node_Role), More.Has_Content, More.Has_Exact_Role, More.Exact_Role),
                Exposure     => A11y.Nodes.Expose_Node,

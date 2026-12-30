@@ -29,6 +29,7 @@ package A11ykit.Tree is
       --  The role a host reports, where it is finer than Node_Role (a link,
       --  an image, a paragraph): Node_Role still decides what the node does.
       Has_Exact_Role : Boolean := False;
+      Expandable, Expanded : Boolean := False;
       Exact_Role  : A11y.Roles.Role := A11y.Roles.Custom;
       --  The text the node shows, UTF-8, read by character, word, sentence
       --  or line; with the caret's offset in it in characters (-1: none)

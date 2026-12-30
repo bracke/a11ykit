@@ -71,6 +71,8 @@ package body A11y.Hosts is
 
    function Carried_Detail (Item : Node) return A11ykit.Tree.Detail is
      ((Has_Exact_Role => True,
+       Expandable => Item.States (A11y.States.Expandable),
+       Expanded   => Item.States (A11y.States.Expanded),
        Exact_Role  => Item.Role,
        Has_Content => Item.Has_Content,
        Content     => Item.Content,
@@ -80,6 +82,65 @@ package body A11y.Hosts is
        Level       => Item.Level,
        Value       => Item.Value,
        Lines       => Item.Lines));
+
+   function Tree_Value return UString is
+     (Ada.Strings.Unbounded.To_Unbounded_String ("a11y:tree:1"));
+
+   function Tree_Row_Value (Depth : Tree_Depth; State : Branch_State) return UString is
+     (Ada.Strings.Unbounded.To_Unbounded_String ("a11y:row:" & State'Image & Depth'Image));
+
+   procedure Resolve_Trees (Result : in out Tree) is
+      use Ada.Strings.Unbounded;
+      use type A11y.Roles.Role;
+      Parents : array (Tree_Depth) of Natural := [others => 0];
+      Root, Last : Natural := 0;
+   begin
+      for I in 1 .. Result.Nodes.Last_Index loop
+         declare
+            Row : Node renames Result.Nodes (I);
+         begin
+            if Row.Role = A11y.Roles.List and then Row.Value = Tree_Value then
+               Row.Role := A11y.Roles.Tree;
+               Row.Value := Null_Unbounded_String;
+               Root := I;
+               Last := 0;
+               Parents := [others => 0];
+            elsif Root /= 0 and then Row.Role = A11y.Roles.List_Item and then Row.Parent = Root
+              and then Length (Row.Value) in 15 .. 22
+            then
+               declare
+                  Value : constant String := To_String (Row.Value);
+                  Space : constant Natural := Ada.Strings.Unbounded.Index (Row.Value, " ");
+               begin
+                  if Value (1 .. 9) = "a11y:row:" and then Space > 10 then
+                     declare
+                        Level : constant Tree_Depth := Tree_Depth'Value (Value (Space .. Value'Last));
+                        State : constant Branch_State := Branch_State'Value (Value (10 .. Space - 1));
+                     begin
+                        if Row.Value = Tree_Row_Value (Level, State) then
+                           while Last >= Level loop
+                              Parents (Last) := 0;
+                              Last := Last - 1;
+                           end loop;
+                           if Level > 1 and then Parents (Level - 1) > 0 then
+                              Row.Parent := Parents (Level - 1);
+                           end if;
+                           Row.Role := A11y.Roles.Tree_Item;
+                           Row.States (A11y.States.Expandable) := State /= Leaf;
+                           Row.States (A11y.States.Expanded) := State = Expanded;
+                           Row.Value := Null_Unbounded_String;
+                           Parents (Level) := (if State = Expanded then I else 0);
+                           Last := Level;
+                        end if;
+                     end;
+                  end if;
+               exception
+                  when Constraint_Error => null; -- Ordinary or malformed value, leave the row unchanged.
+               end;
+            end if;
+         end;
+      end loop;
+   end Resolve_Trees;
 
    function Nested (Flat : Node_Vectors.Vector) return Tree is
       Carried : A11ykit.Tree.Node_Vectors.Vector;
@@ -95,6 +156,7 @@ package body A11y.Hosts is
          Result.Nodes (Index).Parent := Built.Nodes (Index).Parent;
       end loop;
       Result.Focused := Built.Focused;
+      Resolve_Trees (Result);
       return Result;
    end Nested;
 

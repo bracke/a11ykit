@@ -67,6 +67,31 @@ package body A11y_Hosts_Tests is
              "no nodes nest to an empty tree");
 
       A11y.Hosts.Start;
+      declare
+         use A11y.Hosts;
+         Rows : Node_Vectors.Vector;
+         Outline : A11y.Hosts.Tree;
+      begin
+         Rows.Append (Item (A11y.Roles.Window, Box (0, 0, 300, 240), "window"));
+         Rows.Append (Item (A11y.Roles.List, Box (0, 0, 200, 200), "folders"));
+         Rows (2).Value := Tree_Value;
+         for I in 1 .. 4 loop
+            Rows.Append (Item (A11y.Roles.List_Item, Box (0, I * 24, 200, 24), "row"));
+         end loop;
+         Rows (3).Value := Tree_Row_Value (1, Expanded);
+         Rows (4).Value := Tree_Row_Value (2, Leaf);
+         Rows (5).Value := Tree_Row_Value (1, Collapsed);
+         Rows (6).Value := To_Unbounded_String ("a11y:row:LEAF 999");
+         Outline := Nested (Rows);
+         Check (Outline.Nodes (2).Role = A11y.Roles.Tree and Outline.Nodes (3).Role = A11y.Roles.Tree_Item
+                and Outline.Nodes (3).States (A11y.States.Expanded), "tree roles and expansion");
+         Check (Outline.Nodes (4).Parent = 3 and Outline.Nodes (5).Parent = 2
+                and Outline.Nodes (5).States (A11y.States.Expandable)
+                and not Outline.Nodes (5).States (A11y.States.Expanded), "visible parent and sibling");
+         Check (Outline.Nodes (6).Role = A11y.Roles.List_Item, "invalid tree value stays ordinary");
+         Publish (Outline);
+         Check (Last_Publish_Status = A11y.Results.Success, "native tree publication");
+      end;
       A11y.Hosts.Publish (Tree);
       Check (A11y.Hosts.Last_Publish_Status = A11y.Results.Success,
              "a tree in A11y roles reaches the host provider or its validating fallback");

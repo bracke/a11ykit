@@ -21,7 +21,7 @@ with A11y.States;
 --
 --  Roles and states the host providers do not yet carry natively are
 --  published as their nearest carried kind (a check box as a button, a menu
---  item as a button, a tree item as a list item), so an application can
+--  item as a button, a tab as a list item), so an application can
 --  describe what it shows now and gain the finer role later without change.
 package A11y.Hosts is
 
@@ -60,6 +60,18 @@ package A11y.Hosts is
       Nodes   : Node_Vectors.Vector;
       Focused : Natural := 0;
    end record;
+
+   --  Tree semantics for toolkits whose drawn regions are lists and list items.
+   --  Set the root list value to Tree_Value and each visible row value to
+   --  Tree_Row_Value in pre-order. Offscreen ancestors need no synthetic rows.
+   type Branch_State is (Leaf, Collapsed, Expanded);
+   subtype Tree_Depth is Positive range 1 .. 256;
+   --  @return Toolkit detail for the enclosing list.
+   function Tree_Value return UString;
+   --  @param Depth One for a top-level row, increasing by one per ancestor.
+   --  @param State Whether the row has children and is open.
+   --  @return Toolkit detail consumed by Nested before publication.
+   function Tree_Row_Value (Depth : Tree_Depth; State : Branch_State) return UString;
 
    --  A self-drawn surface's flat nodes, nested by their rectangles: each
    --  node's parent is the tightest other node whose rectangle encloses it
