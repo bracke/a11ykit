@@ -1,4 +1,5 @@
 with A11ykit;
+with A11y.Range_Controls;
 with A11ykit.Provider;
 with A11ykit.Tree;
 
@@ -103,7 +104,11 @@ package body A11y.Hosts is
 
    procedure Start renames A11ykit.Provider.Start;
 
-   procedure Stop renames A11ykit.Provider.Stop;
+   procedure Stop is
+   begin
+      A11ykit.Provider.Stop;
+      A11y.Range_Controls.Clear;
+   end Stop;
 
    procedure Publish (Item : Tree) is
       Carried : A11ykit.Tree.Accessibility_Tree;

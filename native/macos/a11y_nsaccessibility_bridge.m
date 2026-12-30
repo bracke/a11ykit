@@ -71,7 +71,13 @@ enum {
     A11Y_NSAX_SELECTOR_SELECT_TEXT_FIRST = 14u,
     A11Y_NSAX_SELECTOR_SELECT_TEXT_LAST = 15u,
     /* The lines a node's text is laid out in. */
-    A11Y_NSAX_SELECTOR_LINES = 16u
+    A11Y_NSAX_SELECTOR_LINES = 16u,
+    A11Y_NSAX_SELECTOR_RANGE_PRESENT = 17u,
+    A11Y_NSAX_SELECTOR_RANGE_CURRENT = 18u,
+    A11Y_NSAX_SELECTOR_RANGE_MIN = 19u,
+    A11Y_NSAX_SELECTOR_RANGE_MAX = 20u,
+    A11Y_NSAX_SELECTOR_RANGE_WRITABLE = 21u,
+    A11Y_NSAX_SELECTOR_RANGE_SET = 22u
 };
 
 enum {
@@ -1054,12 +1060,16 @@ static NSUInteger a11y_nsax_line_in(const NSUInteger *starts, NSUInteger count, 
     /* In a window, an element also has a place on the screen, a window and
        a parent, answered here rather than by the tree; an element with text
        has the text attributes VoiceOver reads it by. */
-    if (a11y_attached_window != nil || has_text) {
+    BOOL has_range = [self a11yDispatchSelector:A11Y_NSAX_SELECTOR_RANGE_PRESENT] != 0;
+    if (a11y_attached_window != nil || has_text || has_range) {
         NSMutableArray *all = [NSMutableArray arrayWithArray:names];
         NSMutableArray *more = [NSMutableArray array];
         if (a11y_attached_window != nil) {
             [more addObjectsFromArray:[NSArray arrayWithObjects:@"AXPosition", @"AXSize", @"AXWindow",
                                                                 @"AXTopLevelUIElement", @"AXParent", nil]];
+        }
+        if (has_range) {
+            [more addObjectsFromArray:@[@"AXValue", @"AXMinValue", @"AXMaxValue"]];
         }
         if (has_text) {
             [more addObjectsFromArray:[NSArray arrayWithObjects:@"AXValue", @"AXNumberOfCharacters",
@@ -1080,6 +1090,14 @@ static NSUInteger a11y_nsax_line_in(const NSUInteger *starts, NSUInteger count, 
 
 - (id)accessibilityAttributeValue:(NSString *)attribute {
     unsigned int operand;
+    if ([self a11yDispatchSelector:A11Y_NSAX_SELECTOR_RANGE_PRESENT]) {
+        if ([attribute isEqualToString:@"AXValue"])
+            return @([self a11yDispatchSelector:A11Y_NSAX_SELECTOR_RANGE_CURRENT]);
+        if ([attribute isEqualToString:@"AXMinValue"])
+            return @([self a11yDispatchSelector:A11Y_NSAX_SELECTOR_RANGE_MIN]);
+        if ([attribute isEqualToString:@"AXMaxValue"])
+            return @([self a11yDispatchSelector:A11Y_NSAX_SELECTOR_RANGE_MAX]);
+    }
     NSString *text = nil;
     NSInteger caret = -1;
     NSRange selection = NSMakeRange(0, 0);
@@ -1155,6 +1173,8 @@ static NSUInteger a11y_nsax_line_in(const NSUInteger *starts, NSUInteger count, 
 }
 
 - (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute {
+    if ([attribute isEqualToString:@"AXValue"] && [self a11yDispatchSelector:A11Y_NSAX_SELECTOR_RANGE_PRESENT])
+        return [self a11yDispatchSelector:A11Y_NSAX_SELECTOR_RANGE_WRITABLE] != 0;
     if ([attribute isEqualToString:@"AXSelectedTextRange"]
         || [attribute isEqualToString:@"AXSelectedTextRanges"]) {
         return [self a11yText:0 caret:0 selection:0];
@@ -1165,6 +1185,14 @@ static NSUInteger a11y_nsax_line_in(const NSUInteger *starts, NSUInteger count, 
 }
 
 - (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute {
+    if ([attribute isEqualToString:@"AXValue"] && [self a11yDispatchSelector:A11Y_NSAX_SELECTOR_RANGE_PRESENT]) {
+        if ([value isKindOfClass:[NSNumber class]]) {
+            double x = [value doubleValue];
+            if (x >= 0 && x <= 2147483647 && (unsigned int)x == x)
+                [self a11yDispatchSelector:A11Y_NSAX_SELECTOR_RANGE_SET operand:(unsigned int)x];
+        }
+        return;
+    }
     id range_value = value;
     if ([attribute isEqualToString:@"AXSelectedTextRanges"] && [value isKindOfClass:[NSArray class]]) {
         range_value = [(NSArray *)value count] > 0 ? [(NSArray *)value objectAtIndex:0] : nil;

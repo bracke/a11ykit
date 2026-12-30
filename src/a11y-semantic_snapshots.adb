@@ -105,6 +105,7 @@ package body A11y.Semantic_Snapshots is
                           Value  => Null_Unbounded_String),
          Value_Text   => (Status => A11y.Properties.Unsupported,
                           Value  => Null_Unbounded_String),
+         Numeric => (others => <>),
          Protected_Value_Text => False,
          Bounds       =>
            (Status => A11y.Properties.Unsupported,
@@ -300,6 +301,15 @@ package body A11y.Semantic_Snapshots is
       Item.Help_Text := Help_Text;
       Item.Placeholder := Placeholder;
       Item.Value_Text := Value_Text;
+      if Role in A11y.Roles.Slider and then not Protected_Value_Text
+        and then Value_Text.Status in A11y.Properties.Present
+      then
+         Item.Numeric := A11y.Range_Controls.Decode (Value_Text.Value);
+         if Item.Numeric.Id /= 0 then
+            Item.Numeric.Writable := Item.Numeric.Writable and then States (A11y.States.Enabled);
+            Item.Value_Text.Value := To_Unbounded_String (Item.Numeric.Current'Image);
+         end if;
+      end if;
       Item.Protected_Value_Text := Protected_Value_Text;
       Item.Bounds := Bounds;
       Item.Semantic_Identifier := Semantic_Identifier;

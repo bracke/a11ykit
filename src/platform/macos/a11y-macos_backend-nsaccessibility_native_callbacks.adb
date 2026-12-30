@@ -1,3 +1,4 @@
+with A11y.Range_Controls;
 with System.Address_To_Access_Conversions;
 
 with Ada.Strings.Unbounded;
@@ -214,7 +215,8 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
    function Text_Node
      (View         : Context_Conversions.Object_Pointer;
       Session_Code : Native.Native_UInt64;
-      Element_Code : Native.Native_UInt64)
+      Element_Code : Native.Native_UInt64;
+      Require_Text : Boolean := True)
       return A11y.Node_Ids.Node_Id
    is
       Registered : A11y.MacOS_Backend.NSAccessibility_Element_Registry.Element_Record_Snapshot;
@@ -239,8 +241,8 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
          Result);
       if A11y.Results.Failed (Result)
         or else not A11y.Semantic_Snapshots.Has_Node (View.Snapshots.Properties.Nodes, Registered.Element.Node)
-        or else not A11y.Semantic_Snapshots.Metadata
-          (View.Snapshots.Properties.Nodes, Registered.Element.Node).Has_Content
+        or else (Require_Text and then not A11y.Semantic_Snapshots.Metadata
+          (View.Snapshots.Properties.Nodes, Registered.Element.Node).Has_Content)
       then
          return A11y.Node_Ids.No_Node;
       end if;
@@ -504,6 +506,31 @@ package body A11y.MacOS_Backend.NSAccessibility_Native_Callbacks is
       Routed : Router.Routed_Reply;
    begin
       Queried := True;
+      --  Match A11Y_NSAX_SELECTOR_RANGE_* in the Objective-C bridge.
+      if Selector in 17 .. 22 then
+         declare
+            View : constant Context_Conversions.Object_Pointer := Context_View (Context);
+            Target : constant A11y.Node_Ids.Node_Id := Text_Node (View, Session, Node, False);
+            D : A11y.Range_Controls.Descriptor;
+         begin
+            if not A11y.Node_Ids.Is_Valid (Target) then
+               return Failure;
+            end if;
+            D := A11y.Semantic_Snapshots.Metadata (View.Snapshots.Properties.Nodes, Target).Numeric;
+            if D.Id = 0 then
+               return Failure;
+            end if;
+            case Selector is
+               when 17 => return Success;
+               when 18 => return Native.Native_Status (D.Current);
+               when 19 => return Native.Native_Status (D.Minimum);
+               when 20 => return Native.Native_Status (D.Maximum);
+               when 21 => return (if D.Writable then Success else Failure);
+               when others =>
+                  return (if A11y.Range_Controls.Submit (D, Long_Float (Operand)) then Success else Failure);
+            end case;
+         end;
+      end if;
       if Selector = Select_First_Selector or else Selector = Select_Last_Selector then
          declare
             View   : constant Context_Conversions.Object_Pointer := Context_View (Context);

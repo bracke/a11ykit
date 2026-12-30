@@ -1,3 +1,4 @@
+with A11y.Range_Controls;
 with A11y.Actions;
 with A11y.Node_Ids;
 with A11y.Results;
@@ -50,6 +51,20 @@ package body A11y_Action_Tests is
       Node : constant A11y.Node_Ids.Node_Id :=
         A11y.Node_Ids.From_Natural (100);
    begin
+      declare
+         use A11y.Range_Controls;
+         D : Descriptor := (7, 42, 0, 100, 25, 5, True);
+         R : Request;
+      begin
+         Clear;
+         Check (Decode (Encode (D)) = D, "slider detail round trip");
+         Check (not Submit (D, -1.0) and then not Submit (D, 101.0) and then not Submit (D, 22.5)
+                and then not Submit (D, 21.0), "reject invalid slider changes");
+         Check (Submit (D, 0.0) and then Submit (D, 100.0), "slider endpoints");
+         D.Writable := False;
+         Check (not Submit (D, 5.0), "read only slider");
+         Check (Take (R) and then R = Request'(7, 42, 100) and then not Take (R), "coalesced change");
+      end;
       Actions := A11y.Actions.With_Action (Actions, A11y.Actions.Press);
       Actions := A11y.Actions.With_Action (Actions, A11y.Actions.Toggle);
       Actions := A11y.Actions.With_Action (Actions, A11y.Actions.Increment);

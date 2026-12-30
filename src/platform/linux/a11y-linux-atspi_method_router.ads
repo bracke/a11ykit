@@ -66,6 +66,7 @@ package A11y.Linux.ATSPi_Method_Router is
       DBus_Variant_String,
       DBus_Variant_UInt32,
       DBus_Variant_Int32,
+      DBus_Variant_Double,
       --  A signed integer in a variant, as the Accessible ChildCount property is.
       DBus_Variant_Reference,
       Cache_Items,

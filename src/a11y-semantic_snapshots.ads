@@ -8,6 +8,7 @@ with A11y.Nodes;
 with A11y.Properties;
 with A11y.Results;
 with A11y.Roles;
+with A11y.Range_Controls;
 with A11y.States;
 
 package A11y.Semantic_Snapshots is
@@ -21,6 +22,7 @@ package A11y.Semantic_Snapshots is
       Help_Text    : A11y.Properties.String_Property;
       Placeholder  : A11y.Properties.String_Property;
       Value_Text   : A11y.Properties.String_Property;
+      Numeric : A11y.Range_Controls.Descriptor;
       Protected_Value_Text : Boolean := False;
       Bounds       : A11y.Properties.Rectangle_Property;
       Semantic_Identifier : A11y.Properties.String_Property;

@@ -1,3 +1,4 @@
+with A11y.Range_Controls;
 with System.Address_To_Access_Conversions;
 with Ada.Unchecked_Conversion;
 
@@ -1240,6 +1241,18 @@ package body A11y.Windows_Backend.UIA_Native_Callbacks is
          return 16#8000_4005#;
    end Copy_Pattern_State_Callback;
 
+   function Published_Range
+     (View : Context_Conversions.Object_Pointer;
+      Frame : Frame_Conversions.Object_Pointer) return A11y.Range_Controls.Descriptor
+   is
+      Node : constant A11y.Node_Ids.Node_Id := Node_Of (View, Frame (0), Frame (1));
+   begin
+      if View.Snapshots.Properties.Use_Node_Metadata and then A11y.Node_Ids.Is_Valid (Node) then
+         return A11y.Semantic_Snapshots.Metadata (View.Snapshots.Properties.Nodes, Node).Numeric;
+      end if;
+      return (others => <>);
+   end Published_Range;
+
    function Dispatch_Range_Value_Set_Callback
      (Frame   : access constant Native.Native_UInt64;
       Value   : Interfaces.C.double;
@@ -1324,6 +1337,15 @@ package body A11y.Windows_Backend.UIA_Native_Callbacks is
       then
          return Error_Code (Query_Report.Status);
       end if;
+
+      declare
+         D : constant A11y.Range_Controls.Descriptor := Published_Range (Context_View, Frame_View);
+      begin
+         if D.Id /= 0 then
+            return (if A11y.Range_Controls.Submit (D, Native_Value) then 0
+                    else Error_Code (A11y.Results.Invalid_Argument));
+         end if;
+      end;
 
       Request.Kind := Boundary.Set_Value;
       Request.Has_Native_Identity := True;
@@ -1487,6 +1509,24 @@ package body A11y.Windows_Backend.UIA_Native_Callbacks is
          when others =>
             return Error_Code (A11y.Results.Unsupported_Capability);
       end case;
+
+      declare
+         D : constant A11y.Range_Controls.Descriptor := Published_Range (Context_View, Frame_View);
+      begin
+         if D.Id /= 0 then
+            if Method = ABI.Range_Value_Provider_Get_Is_Read_Only then
+               Boolean_Value.all := (if D.Writable then 0 else 1);
+            else
+               Numeric_Value.all := Interfaces.C.double
+                 (Natural'(case Method is
+                     when ABI.Range_Value_Provider_Get_Minimum => D.Minimum,
+                     when ABI.Range_Value_Provider_Get_Maximum => D.Maximum,
+                     when ABI.Range_Value_Provider_Get_Value => D.Current,
+                     when others => D.Step));
+            end if;
+            return 0;
+         end if;
+      end;
 
       Reply :=
         Boundary.Dispatch_Registered_Native_Request

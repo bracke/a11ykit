@@ -1636,7 +1636,7 @@ package body A11y.Linux.DBus_Messages is
                     (Estimated,
                      Length (Envelope.Body_String_Argument),
                      Result);
-               elsif To_String (Envelope.Body_Signature) = "ss" then
+               elsif To_String (Envelope.Body_Signature) in "ss" | "ssv" then
                   Ignored := A11y.Linux.DBus_Codec.Make_String
                     (To_String (Envelope.Body_String_Argument),
                      Limits,
@@ -1659,6 +1659,9 @@ package body A11y.Linux.DBus_Messages is
                      Length (Envelope.Body_String_Argument)
                        + Length (Envelope.Body_String_Argument_2),
                      Result);
+                  if To_String (Envelope.Body_Signature) = "ssv" then
+                     Add_Checked (Estimated, 18, Result);
+                  end if;
                elsif To_String (Envelope.Body_Signature) = "u" then
                   Ignored := A11y.Linux.DBus_Codec.Make_UInt32
                     (Envelope.Body_UInt32_Argument, Result);
@@ -1959,10 +1962,15 @@ package body A11y.Linux.DBus_Messages is
                     (Payload, Envelope.Body_Object_Path_Argument);
                elsif To_String (Envelope.Body_Signature) = "s" then
                   Append_DBus_String (Payload, Envelope.Body_String_Argument);
-               elsif To_String (Envelope.Body_Signature) = "ss" then
+               elsif To_String (Envelope.Body_Signature) in "ss" | "ssv" then
                   Append_DBus_String (Payload, Envelope.Body_String_Argument);
                   Append_DBus_String
                     (Payload, Envelope.Body_String_Argument_2);
+                  if To_String (Envelope.Body_Signature) = "ssv" then
+                     Append_DBus_Signature (Payload, "d");
+                     Align (Payload, 8);
+                     Append_Double (Payload, Envelope.Body_Float_Argument);
+                  end if;
                elsif To_String (Envelope.Body_Signature) = "u" then
                   Append_U32_LE (Payload, Envelope.Body_UInt32_Argument);
                elsif To_String (Envelope.Body_Signature) = "uu" then
@@ -2662,7 +2670,7 @@ package body A11y.Linux.DBus_Messages is
                         return Empty_Envelope (Header.Kind, Result.Status);
                      end if;
                   end;
-               elsif To_String (Envelope.Body_Signature) = "ss" then
+               elsif To_String (Envelope.Body_Signature) in "ss" | "ssv" then
                   declare
                      Body_Index : Positive := Header.Header_Length + 1;
                      Body_Limit : constant Natural := Header.Packet_Length;
@@ -2677,6 +2685,20 @@ package body A11y.Linux.DBus_Messages is
                      Envelope.Body_String_Argument_2 :=
                        Read_DBus_String
                          (Text, Body_Index, Body_Limit, Limits, Result);
+                     if not A11y.Results.Failed (Result) and then To_String (Envelope.Body_Signature) = "ssv" then
+                        --  Properties.Set on a numeric control carries a double variant.
+                        if Body_Index + 2 > Body_Limit or else
+                          Text (Body_Index .. Body_Index + 2) /= ASCII.SOH & "d" & ASCII.NUL
+                        then
+                           return Empty_Envelope (Header.Kind, A11y.Results.Invalid_Argument);
+                        end if;
+                        Body_Index := Align_Length (Body_Index + 2, 8) + 1;
+                        if Body_Index + 7 /= Body_Limit then
+                           return Empty_Envelope (Header.Kind, A11y.Results.Invalid_Argument);
+                        end if;
+                        Envelope.Body_Float_Argument := Read_Double_LE (Text, Body_Index);
+                        Body_Index := Body_Index + 8;
+                     end if;
                      if A11y.Results.Failed (Result)
                        or else Body_Index - 1 /= Header.Packet_Length
                      then
@@ -4120,7 +4142,7 @@ package body A11y.Linux.DBus_Messages is
         and then To_String (Envelope.Body_Signature) /= "o"
         and then To_String (Envelope.Body_Signature) /= "(so)"
         and then To_String (Envelope.Body_Signature) /= "s"
-        and then To_String (Envelope.Body_Signature) /= "ss"
+        and then To_String (Envelope.Body_Signature) not in "ss" | "ssv"
         and then To_String (Envelope.Body_Signature) /= "u"
         and then To_String (Envelope.Body_Signature) /= "uu"
         and then To_String (Envelope.Body_Signature) /= "uus"
@@ -4139,7 +4161,7 @@ package body A11y.Linux.DBus_Messages is
       Call.Attribute := Envelope.Body_Object_Path_Argument;
       if To_String (Envelope.Body_Signature) = "s" then
          Call.Attribute := Envelope.Body_String_Argument;
-      elsif To_String (Envelope.Body_Signature) = "ss" then
+      elsif To_String (Envelope.Body_Signature) in "ss" | "ssv" then
          Call.Attribute := Envelope.Body_String_Argument;
          Call.Attribute_2 := Envelope.Body_String_Argument_2;
       end if;
@@ -4190,7 +4212,7 @@ package body A11y.Linux.DBus_Messages is
       elsif To_String (Envelope.Body_Signature) = "iiu" then
          Call.Point := Envelope.Body_Point_Argument;
          Call.Index := Envelope.Body_UInt32_Argument;
-      elsif To_String (Envelope.Body_Signature) = "d" then
+      elsif To_String (Envelope.Body_Signature) in "d" | "ssv" then
          Call.Requested_Value :=
            A11y.Values.Floating (Envelope.Body_Float_Argument);
       end if;
@@ -4228,6 +4250,7 @@ package body A11y.Linux.DBus_Messages is
           "",
         when A11y.Linux.ATSPi_Method_Router.DBus_Variant_String
            | A11y.Linux.ATSPi_Method_Router.DBus_Variant_UInt32
+           | A11y.Linux.ATSPi_Method_Router.DBus_Variant_Double
            | A11y.Linux.ATSPi_Method_Router.DBus_Variant_Int32
            | A11y.Linux.ATSPi_Method_Router.DBus_Variant_Reference =>
           "v",
@@ -4449,6 +4472,11 @@ package body A11y.Linux.DBus_Messages is
                Align (Bytes, 4);
                Append_U32_LE (Bytes, Message.Payload_UInt32);
             end;
+
+         when A11y.Linux.ATSPi_Method_Router.DBus_Variant_Double =>
+            Append_DBus_Signature (Bytes, "d");
+            Align (Bytes, 8);
+            Append_Double (Bytes, Message.Payload_Float);
 
          when A11y.Linux.ATSPi_Method_Router.DBus_Variant_Int32 =>
             Append_DBus_Signature (Bytes, "i");

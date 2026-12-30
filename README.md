@@ -521,3 +521,17 @@ public-surface native API leaks, and missing native projection claims.
 ## Licence
 
 MIT.
+
+## Numeric controls
+
+For a slider, set its value detail to the result of `A11y.Range_Controls.Encode`.
+Supply a positive application ID, a target revision, inclusive minimum and maximum,
+the current value, a positive step and the writable flag. Values are nonnegative
+integers. The native adapters expose AT-SPI Value properties, UI Automation
+RangeValue or the AXValue, AXMinValue and AXMaxValue attributes. A disabled
+control cannot accept changes.
+
+Drain `A11y.Range_Controls.Take` on the event thread and check the ID and revision
+against the live control before applying a change. Republish the resulting value.
+Consecutive pending changes to one target coalesce. The queue retains up to 128
+requests and rejects overflow. Stopping A11y.Hosts clears pending changes.

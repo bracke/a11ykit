@@ -1,3 +1,4 @@
+with A11y.Range_Controls;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Strings.Fixed;
 
@@ -335,6 +336,7 @@ package body A11y.Linux.ATSPi_DBus_Boundary is
    begin
       if To_String (Call.Method_Name) /= DBus_Get_Method
         and then To_String (Call.Method_Name) /= DBus_Get_All_Method
+        and then not (To_String (Call.Method_Name) = "Set" and then Requested_Interface = "org.a11y.atspi.Value")
       then
          return Error (A11y.Results.Unsupported_Action);
       elsif Requested_Interface'Length = 0
@@ -352,7 +354,42 @@ package body A11y.Linux.ATSPi_DBus_Boundary is
          return Error (A11y.Results.Invalid_Argument);
       end if;
 
-      if Requested_Interface = Accessible_Interface then
+      if Requested_Interface = "org.a11y.atspi.Value" then
+         declare
+            Result : A11y.Results.Result;
+            Node : constant A11y.Node_Ids.Node_Id := A11y.Linux.ATSPi_Objects.Node_From_Object_Path
+              (To_String (Call.Object_Path), Call.Session, Result);
+            D : constant A11y.Range_Controls.Descriptor :=
+              A11y.Semantic_Snapshots.Metadata (Snapshots.Accessible.Nodes, Node).Numeric;
+            Number : Natural;
+         begin
+            if A11y.Results.Failed (Result) or else D.Id = 0 then
+               return Error (A11y.Results.Unsupported_Capability);
+            elsif To_String (Call.Method_Name) = "Set" then
+               if Property_Name /= "CurrentValue" or else Call.Requested_Value.Kind not in A11y.Values.Floating_Value
+                 or else not A11y.Range_Controls.Submit (D, Call.Requested_Value.Floating_Item)
+               then
+                  return Error (A11y.Results.Invalid_Argument);
+               end if;
+               return Method ((Kind => A11y.Linux.ATSPi_Method_Router.Empty_Method_Return,
+                               Status => A11y.Results.Success, others => <>));
+            elsif Property_Name = "Text" then
+               return Variant_String (To_Unbounded_String (UInt32_Text (D.Current)));
+            elsif Property_Name = "CurrentValue" then
+               Number := D.Current;
+            elsif Property_Name = "MinimumValue" then
+               Number := D.Minimum;
+            elsif Property_Name = "MaximumValue" then
+               Number := D.Maximum;
+            elsif Property_Name = "MinimumIncrement" then
+               Number := D.Step;
+            else
+               return Error (A11y.Results.Unsupported_Property);
+            end if;
+            return Method ((Kind => A11y.Linux.ATSPi_Method_Router.DBus_Variant_Double,
+                            Status => A11y.Results.Success, Float_Item => Long_Float (Number), others => <>));
+         end;
+      elsif Requested_Interface = Accessible_Interface then
          --  Answer for the object the call names, not the application root:
          --  a screen reader walks the tree by reading each child's Name, Role
          --  and ChildCount properties.
@@ -662,7 +699,7 @@ package body A11y.Linux.ATSPi_DBus_Boundary is
          return (Status => A11y.Results.Unsupported_Action);
       elsif Interface_Name = DBus_Properties_Interface then
          if Method_Name = DBus_Get_Method
-           or else Method_Name = DBus_Get_All_Method
+           or else Method_Name in DBus_Get_All_Method | "Set"
          then
             return A11y.Results.Ok;
          end if;

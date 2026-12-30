@@ -1,3 +1,4 @@
+with A11y.Semantic_Snapshots;
 with A11y.Windows_Backend.UIA_Events;
 with A11y.Trees.Exposure_Views;
 
@@ -179,6 +180,12 @@ package body A11y.Windows_Backend.UIA_Request_Router is
       Minimum : A11y.Windows_Backend.UIA_Values.Value_Reply;
       Maximum : A11y.Windows_Backend.UIA_Values.Value_Reply;
    begin
+      if Snapshots.Properties.Use_Node_Metadata and then
+        A11y.Semantic_Snapshots.Metadata (Snapshots.Properties.Nodes, Snapshots.Properties.Id).Numeric.Id /= 0
+      then
+         Result (A11y.Windows_Backend.UIA_Actions.Range_Value) := True;
+         return Result;
+      end if;
       if Current.Kind /= A11y.Windows_Backend.UIA_Values.Float_Reply
         or else Current.Status /= A11y.Results.Success
       then
