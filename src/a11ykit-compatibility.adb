@@ -277,7 +277,7 @@ package body A11ykit.Compatibility is
               Node_Id_For_Index (Tree, Index);
          begin
             States (A11y.States.Expandable) := More.Expandable;
-            States (A11y.States.Expanded) := More.Expandable and More.Expanded;
+            States (A11y.States.Expanded) := More.Expandable and then More.Expanded;
             A11y.Semantic_Snapshots.Set_Node
               (Snapshot     => Snapshot,
                Node         => Node,
